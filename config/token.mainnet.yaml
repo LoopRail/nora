@@ -1,0 +1,9 @@
+base:
+  chain_id: 8453
+  rpc: "https://mainnet.base.org"
+  confirmations: 5
+  tokens:
+    - symbol: USDC
+      address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+      decimals: 6
+      permit: eip2612
