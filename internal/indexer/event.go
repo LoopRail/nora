@@ -1,0 +1,35 @@
+package indexer
+
+import (
+	"math/big"
+	"time"
+
+	"github.com/LoopRail/nora/internal/consts"
+	"github.com/LoopRail/nora/internal/types"
+)
+
+type Direction string
+type EventStatus string
+
+const (
+	Incoming Direction = Direction(consts.DirectionIncoming)
+	Outgoing Direction = Direction(consts.DirectionOutgoing)
+)
+
+const (
+	Pending   EventStatus = EventStatus(consts.StatusPending)
+	Confirmed EventStatus = EventStatus(consts.StatusConfirmed)
+)
+
+type TransferEvent struct {
+	TxHash    string        `json:"tx_hash"`
+	ChainID   int64         `json:"chain_id"`
+	Token     types.Address `json:"token"`
+	From      types.Address `json:"from"`
+	To        types.Address `json:"to"`
+	Amount    *big.Int      `json:"amount"`
+	BlockNum  uint64        `json:"block_num"`
+	Direction Direction     `json:"direction"`
+	Status    EventStatus   `json:"status"`
+	Timestamp time.Time     `json:"timestamp"`
+}
