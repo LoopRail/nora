@@ -4,6 +4,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/LoopRail/nora/internal/config"
 	"github.com/LoopRail/nora/pkg/tokens"
 )
 
@@ -60,8 +61,8 @@ base:
 	if tok.Decimals != 6 {
 		t.Errorf("decimals: got %d, want 6", tok.Decimals)
 	}
-	if tok.Permit != tokens.PermitEIP2612 {
-		t.Errorf("permit: got %q, want %q", tok.Permit, tokens.PermitEIP2612)
+	if tok.Permit != config.PermitEIP2612 {
+		t.Errorf("permit: got %q, want %q", tok.Permit, config.PermitEIP2612)
 	}
 }
 
