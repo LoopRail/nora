@@ -29,26 +29,41 @@ type EVMListener struct {
 	chain   config.ChainConfig
 	watched *AddressRegistry
 	pub     Publisher
+	store   Store
 
 	mu        sync.Mutex
 	lastBlock uint64
 }
 
-func NewEVMListener(chain config.ChainConfig, watched *AddressRegistry, pub Publisher) *EVMListener {
+func NewEVMListener(chain config.ChainConfig, watched *AddressRegistry, pub Publisher, store Store) *EVMListener {
 	return &EVMListener{
 		chain:   chain,
 		watched: watched,
 		pub:     pub,
+		store:   store,
 	}
 }
 
 func (e *EVMListener) Start(ctx context.Context) error {
+	// resume from persisted block if available
+	lb, err := e.store.LoadLastBlock(ctx, e.chain.ChainID)
+	if err != nil {
+		logger.Warn("failed to load last block", "chain_id", e.chain.ChainID, "error", err)
+	} else if lb > 0 {
+		e.lastBlock = lb
+		logger.Info("resuming from block", "chain_id", e.chain.ChainID, "block", lb)
+	}
+
 	if err := e.startWS(ctx); err != nil {
 		logger.Warn("ws failed, falling back to polling", "chain_id", e.chain.ChainID, "error", err)
 		return e.startPoller(ctx)
 	}
 	return nil
 }
+
+// ---------------------------------------------------------------------------
+// WebSocket subscription
+// ---------------------------------------------------------------------------
 
 func (e *EVMListener) startWS(ctx context.Context) error {
 	wsRPC := strings.Replace(e.chain.RPC, "https://", "wss://", 1)
@@ -85,6 +100,10 @@ func (e *EVMListener) startWS(ctx context.Context) error {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Polling fallback with retry
+// ---------------------------------------------------------------------------
+
 func (e *EVMListener) startPoller(ctx context.Context) error {
 	client, err := ethclient.DialContext(ctx, e.chain.RPC)
 	if err != nil {
@@ -100,11 +119,38 @@ func (e *EVMListener) startPoller(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if err := e.poll(ctx, client); err != nil {
-				logger.Error("poll error", "chain_id", e.chain.ChainID, "error", err)
+			if err := e.pollWithRetry(ctx, client); err != nil {
+				logger.Error("poll failed after retries", "chain_id", e.chain.ChainID, "error", err)
 			}
 		}
 	}
+}
+
+func (e *EVMListener) pollWithRetry(ctx context.Context, client *ethclient.Client) error {
+	const maxRetries = 5
+	backoff := 500 * time.Millisecond
+
+	var lastErr error
+	for i := 0; i < maxRetries; i++ {
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(backoff):
+				backoff *= 2
+				if backoff > 30*time.Second {
+					backoff = 30 * time.Second
+				}
+			}
+		}
+		if err := e.poll(ctx, client); err != nil {
+			lastErr = err
+			logger.Warn("poll attempt failed", "chain_id", e.chain.ChainID, "attempt", i+1, "error", err)
+			continue
+		}
+		return nil
+	}
+	return fmt.Errorf("poll exhausted %d retries: %w", maxRetries, lastErr)
 }
 
 func (e *EVMListener) poll(ctx context.Context, client *ethclient.Client) error {
@@ -117,7 +163,14 @@ func (e *EVMListener) poll(ctx context.Context, client *ethclient.Client) error 
 		return fmt.Errorf("block number: %w", err)
 	}
 	if fromBlock == 0 {
-		fromBlock = head
+		fromBlock = head // first run — start from now
+		e.mu.Lock()
+		e.lastBlock = head
+		e.mu.Unlock()
+		if err := e.store.SaveLastBlock(ctx, e.chain.ChainID, head); err != nil {
+			logger.Warn("failed to save last block", "chain_id", e.chain.ChainID, "error", err)
+		}
+		return nil
 	}
 	if fromBlock >= head {
 		return nil
@@ -141,8 +194,16 @@ func (e *EVMListener) poll(ctx context.Context, client *ethclient.Client) error 
 	e.lastBlock = head
 	e.mu.Unlock()
 
+	if err := e.store.SaveLastBlock(ctx, e.chain.ChainID, head); err != nil {
+		logger.Warn("failed to save last block", "chain_id", e.chain.ChainID, "error", err)
+	}
+
 	return nil
 }
+
+// ---------------------------------------------------------------------------
+// Log handling
+// ---------------------------------------------------------------------------
 
 func (e *EVMListener) handleLog(ctx context.Context, l ethtypes.Log) {
 	if len(l.Topics) < 3 {
@@ -165,14 +226,21 @@ func (e *EVMListener) handleLog(ctx context.Context, l ethtypes.Log) {
 
 	event := TransferEvent{
 		TxHash:    l.TxHash.Hex(),
+		LogIndex:  l.Index,
 		ChainID:   e.chain.ChainID,
+		Token:     noraTypes.Address(l.Address.Hex()),
 		From:      from,
 		To:        to,
 		Amount:    new(big.Int).SetBytes(l.Data),
 		BlockNum:  l.BlockNumber,
+		BlockHash: l.BlockHash.Hex(),
 		Direction: direction,
 		Status:    Pending,
 		Timestamp: time.Now(),
+	}
+
+	if err := e.store.SavePending(ctx, e.chain.ChainID, event); err != nil {
+		logger.Error("failed to save pending event", "chain_id", e.chain.ChainID, "tx", event.TxHash, "error", err)
 	}
 
 	if err := e.pub.Publish(ctx, event); err != nil {

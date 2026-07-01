@@ -27,6 +27,7 @@ func NewChainIndexer(
 	chain config.ChainConfig,
 	watched *AddressRegistry,
 	pub Publisher,
+	store Store,
 ) (*ChainIndexer, error) {
 	ci := &ChainIndexer{
 		ctx:     ctx,
@@ -38,7 +39,7 @@ func NewChainIndexer(
 
 	switch chain.NetworkType {
 	case noraTypes.EVM:
-		ci.listener = NewEVMListener(chain, watched, pub)
+		ci.listener = NewEVMListener(chain, watched, pub, store)
 	case noraTypes.SVM:
 		ci.listener = NewSVMListener(chain, watched, pub)
 	default:

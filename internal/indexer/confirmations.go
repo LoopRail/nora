@@ -1,0 +1,120 @@
+package indexer
+
+import (
+	"context"
+	"fmt"
+	"math/big"
+	"time"
+
+	"github.com/ethereum/go-ethereum/ethclient"
+
+	"github.com/LoopRail/nora/internal/config"
+	"github.com/LoopRail/nora/internal/logger"
+)
+
+const confirmationInterval = 10 * time.Second
+
+// ConfirmationTracker watches pending events and promotes them to Confirmed
+// once they reach the required number of confirmations.
+// It also detects re-orgs by comparing the stored block hash with the canonical chain.
+type ConfirmationTracker struct {
+	chain config.ChainConfig
+	store Store
+	pub   Publisher
+}
+
+func NewConfirmationTracker(chain config.ChainConfig, store Store, pub Publisher) *ConfirmationTracker {
+	return &ConfirmationTracker{
+		chain: chain,
+		store: store,
+		pub:   pub,
+	}
+}
+
+// Start blocks until ctx is cancelled.
+func (ct *ConfirmationTracker) Start(ctx context.Context) error {
+	client, err := ethclient.DialContext(ctx, ct.chain.RPC)
+	if err != nil {
+		return fmt.Errorf("confirmation tracker dial: %w", err)
+	}
+	defer client.Close()
+
+	ticker := time.NewTicker(confirmationInterval)
+	defer ticker.Stop()
+
+	logger.Info("confirmation tracker started", "chain_id", ct.chain.ChainID, "confirmations", ct.chain.Confirmations)
+
+	for {
+		select {
+		case <-ctx.Done():
+			logger.Info("confirmation tracker shutting down", "chain_id", ct.chain.ChainID)
+			return nil
+		case <-ticker.C:
+			if err := ct.check(ctx, client); err != nil {
+				logger.Error("confirmation check failed", "chain_id", ct.chain.ChainID, "error", err)
+			}
+		}
+	}
+}
+
+func (ct *ConfirmationTracker) check(ctx context.Context, client *ethclient.Client) error {
+	pending, err := ct.store.LoadPending(ctx, ct.chain.ChainID)
+	if err != nil {
+		return fmt.Errorf("load pending: %w", err)
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+
+	head, err := client.BlockNumber(ctx)
+	if err != nil {
+		return fmt.Errorf("head block: %w", err)
+	}
+
+	for _, ev := range pending {
+		if head < ev.BlockNum {
+			continue // shouldn't happen, but guard anyway
+		}
+		confirmations := int(head - ev.BlockNum + 1)
+		if confirmations < ct.chain.Confirmations {
+			continue
+		}
+
+		// Re-org check: fetch the block by number and compare hash.
+		block, err := client.BlockByNumber(ctx, new(big.Int).SetUint64(ev.BlockNum))
+		if err != nil {
+			logger.Warn("failed to fetch block for re-org check",
+				"chain_id", ct.chain.ChainID, "block", ev.BlockNum, "error", err)
+			continue
+		}
+
+		if block.Hash().Hex() != ev.BlockHash {
+			// Block was re-orged; drop the event.
+			logger.Warn("re-org detected, dropping event",
+				"chain_id", ct.chain.ChainID, "tx", ev.TxHash,
+				"old_block_hash", ev.BlockHash, "new_block_hash", block.Hash().Hex())
+			if err := ct.store.DeletePending(ctx, ct.chain.ChainID, ev.TxHash); err != nil {
+				logger.Error("failed to delete re-orged event", "tx", ev.TxHash, "error", err)
+			}
+			continue
+		}
+
+		// Event is confirmed.
+		ev.Status = Confirmed
+		ev.Timestamp = time.Now()
+
+		if err := ct.pub.Publish(ctx, ev); err != nil {
+			logger.Error("failed to publish confirmed event", "tx", ev.TxHash, "error", err)
+			continue
+		}
+
+		if err := ct.store.DeletePending(ctx, ct.chain.ChainID, ev.TxHash); err != nil {
+			logger.Error("failed to delete confirmed event", "tx", ev.TxHash, "error", err)
+		}
+
+		logger.Info("event confirmed", "chain_id", ct.chain.ChainID, "tx", ev.TxHash,
+			"block", ev.BlockNum, "confirmations", confirmations)
+	}
+
+	return nil
+}
