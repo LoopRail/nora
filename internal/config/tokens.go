@@ -1,0 +1,44 @@
+package config
+
+import (
+	"github.com/LoopRail/nora/internal/consts"
+	"github.com/LoopRail/nora/internal/types"
+)
+
+const (
+	PermitEIP2612 types.PermitType = types.PermitType(consts.PermitEIP2612)
+	PermitNone    types.PermitType = types.PermitType(consts.PermitNone)
+)
+
+type ChainConfig struct {
+	ChainID       int64             `yaml:"chain_id"`
+	RPC           string            `yaml:"rpc"`
+	Confirmations int               `yaml:"confirmations"`
+	NetworkType   types.NetworkType `yaml:"network_type"`
+	Tokens        []types.Token     `yaml:"tokens"`
+}
+
+// TokenBySymbol is a convenience lookup
+func (c *ChainConfig) TokenBySymbol(symbol string) (*types.Token, bool) {
+	for i := range c.Tokens {
+		if c.Tokens[i].Symbol == symbol {
+			return &c.Tokens[i], true
+		}
+	}
+	return nil, false
+}
+
+type TokensConfig struct {
+	Chains map[string]ChainConfig `yaml:",inline"`
+}
+
+// ChainByID looks up a chain across all EVM chains
+func (c *TokensConfig) ChainByID(chainID int64) (*ChainConfig, string, bool) {
+	for name, chain := range c.Chains {
+		if chain.ChainID == chainID {
+			ch := chain
+			return &ch, name, true
+		}
+	}
+	return nil, "", false
+}
