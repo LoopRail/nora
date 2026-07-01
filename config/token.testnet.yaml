@@ -1,6 +1,7 @@
 base_sepolia:
   chain_id: 84532
   rpc: "https://sepolia.base.org"
+  network_type: evm
   confirmations: 3
   tokens:
     - symbol: USDC
