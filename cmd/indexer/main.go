@@ -8,10 +8,13 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/LoopRail/nora/internal/application"
 	"github.com/LoopRail/nora/internal/consts"
-	"github.com/LoopRail/nora/internal/indexer"
-	"github.com/LoopRail/nora/internal/logger"
-	noraTypes "github.com/LoopRail/nora/internal/types"
+	"github.com/LoopRail/nora/internal/domain"
+	"github.com/LoopRail/nora/internal/infrastructure/logger"
+	"github.com/LoopRail/nora/internal/infrastructure/persistence"
+	"github.com/LoopRail/nora/internal/infrastructure/pubsub"
+	httpsrv "github.com/LoopRail/nora/internal/infrastructure/http"
 	"github.com/LoopRail/nora/pkg/tokens"
 	"github.com/spf13/cobra"
 )
@@ -84,9 +87,9 @@ func run(cmd *cobra.Command, _ []string) error {
 	// -----------------------------------------------------------------------
 	// Shared state
 	// -----------------------------------------------------------------------
-	store := indexer.NewMemoryStore()
-	registry := indexer.NewAddressRegistry()
-	pub := indexer.NewChannelPublisher(1000)
+	store := persistence.NewMemoryStore()
+	registry := domain.NewAddressRegistry()
+	pub := pubsub.NewChannelPublisher(1000)
 
 	// -----------------------------------------------------------------------
 	// Health / metrics server
@@ -95,7 +98,7 @@ func run(cmd *cobra.Command, _ []string) error {
 	healthWg.Add(1)
 	go func() {
 		defer healthWg.Done()
-		h := indexer.NewHealthServer(healthAddr, store)
+		h := httpsrv.NewHealthServer(healthAddr, store)
 		if err := h.Start(ctx); err != nil {
 			logger.Error("health server exited", "error", err)
 		}
@@ -140,7 +143,7 @@ func run(cmd *cobra.Command, _ []string) error {
 	// -----------------------------------------------------------------------
 	var indexersWg sync.WaitGroup
 	for name, chain := range cfg.Chains {
-		ci, err := indexer.NewChainIndexer(ctx, name, chain, registry, pub, store)
+		ci, err := application.NewChainIndexer(ctx, name, chain, registry, pub, store)
 		if err != nil {
 			logger.Error("failed to create indexer", "chain", name, "error", err)
 			continue
@@ -155,8 +158,8 @@ func run(cmd *cobra.Command, _ []string) error {
 		}(name)
 
 		// EVM chains need a confirmation tracker for re-org safe finality.
-		if chain.NetworkType == noraTypes.EVM {
-			ct := indexer.NewConfirmationTracker(chain, store, pub)
+		if chain.NetworkType == domain.EVM {
+			ct := application.NewConfirmationTracker(chain, store, pub)
 			indexersWg.Add(1)
 			go func(n string) {
 				defer indexersWg.Done()

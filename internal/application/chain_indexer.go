@@ -1,12 +1,14 @@
-package indexer
+package application
 
 import (
 	"context"
 	"fmt"
 
-	"github.com/LoopRail/nora/internal/config"
-	"github.com/LoopRail/nora/internal/logger"
-	noraTypes "github.com/LoopRail/nora/internal/types"
+	"github.com/LoopRail/nora/internal/domain"
+	"github.com/LoopRail/nora/internal/infrastructure/blockchain"
+	"github.com/LoopRail/nora/internal/infrastructure/config"
+	"github.com/LoopRail/nora/internal/infrastructure/logger"
+	"github.com/LoopRail/nora/internal/ports"
 )
 
 // ChainIndexer orchestrates a chain-specific listener for token transfers.
@@ -15,19 +17,19 @@ type ChainIndexer struct {
 	ctx     context.Context
 	name    string
 	chain   config.ChainConfig
-	watched *AddressRegistry
-	pub     Publisher
+	watched *domain.AddressRegistry
+	pub     ports.Publisher
 
-	listener ChainListener
+	listener ports.ChainListener
 }
 
 func NewChainIndexer(
 	ctx context.Context,
 	name string,
 	chain config.ChainConfig,
-	watched *AddressRegistry,
-	pub Publisher,
-	store Store,
+	watched *domain.AddressRegistry,
+	pub ports.Publisher,
+	store ports.Store,
 ) (*ChainIndexer, error) {
 	ci := &ChainIndexer{
 		ctx:     ctx,
@@ -38,10 +40,10 @@ func NewChainIndexer(
 	}
 
 	switch chain.NetworkType {
-	case noraTypes.EVM:
-		ci.listener = NewEVMListener(chain, watched, pub, store)
-	case noraTypes.SVM:
-		ci.listener = NewSVMListener(chain, watched, pub)
+	case domain.EVM:
+		ci.listener = blockchain.NewEVMListener(chain, watched, pub, store)
+	case domain.SVM:
+		ci.listener = blockchain.NewSVMListener(chain, watched, pub)
 	default:
 		return nil, fmt.Errorf("unsupported network type: %s", chain.NetworkType)
 	}

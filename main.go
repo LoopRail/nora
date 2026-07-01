@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/LoopRail/nora/internal/types"
-	"github.com/LoopRail/nora/internal/wallet"
+	"github.com/LoopRail/nora/internal/domain"
+	"github.com/LoopRail/nora/internal/infrastructure/wallet"
 )
 
 func main() {
@@ -16,7 +16,7 @@ func main() {
 	}
 
 	for i := uint32(0); i < 10; i++ {
-		derived, err := hd.Derive(i, types.SVM)
+		derived, err := hd.Derive(i, domain.SVM)
 		if err != nil {
 			log.Fatal(err)
 		}

@@ -1,4 +1,4 @@
-package indexer
+package blockchain
 
 import (
 	"context"
@@ -14,10 +14,11 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
 
-	"github.com/LoopRail/nora/internal/config"
 	"github.com/LoopRail/nora/internal/consts"
-	"github.com/LoopRail/nora/internal/logger"
-	noraTypes "github.com/LoopRail/nora/internal/types"
+	"github.com/LoopRail/nora/internal/domain"
+	"github.com/LoopRail/nora/internal/infrastructure/config"
+	"github.com/LoopRail/nora/internal/infrastructure/logger"
+	"github.com/LoopRail/nora/internal/ports"
 )
 
 var transferTopic = crypto.Keccak256Hash([]byte("Transfer(address,address,uint256)"))
@@ -27,15 +28,15 @@ const evmPollInterval = consts.EVMPollInterval
 // EVMListener listens for ERC-20 Transfer events on EVM chains.
 type EVMListener struct {
 	chain   config.ChainConfig
-	watched *AddressRegistry
-	pub     Publisher
-	store   Store
+	watched *domain.AddressRegistry
+	pub     ports.Publisher
+	store   ports.Store
 
 	mu        sync.Mutex
 	lastBlock uint64
 }
 
-func NewEVMListener(chain config.ChainConfig, watched *AddressRegistry, pub Publisher, store Store) *EVMListener {
+func NewEVMListener(chain config.ChainConfig, watched *domain.AddressRegistry, pub ports.Publisher, store ports.Store) *EVMListener {
 	return &EVMListener{
 		chain:   chain,
 		watched: watched,
@@ -210,8 +211,8 @@ func (e *EVMListener) handleLog(ctx context.Context, l ethtypes.Log) {
 		return
 	}
 
-	from := noraTypes.Address(common.HexToAddress(l.Topics[1].Hex()).Hex())
-	to := noraTypes.Address(common.HexToAddress(l.Topics[2].Hex()).Hex())
+	from := domain.Address(common.HexToAddress(l.Topics[1].Hex()).Hex())
+	to := domain.Address(common.HexToAddress(l.Topics[2].Hex()).Hex())
 
 	isIncoming := e.watched.Has(to)
 	isOutgoing := e.watched.Has(from)
@@ -219,23 +220,23 @@ func (e *EVMListener) handleLog(ctx context.Context, l ethtypes.Log) {
 		return
 	}
 
-	direction := Outgoing
+	direction := domain.Outgoing
 	if isIncoming {
-		direction = Incoming
+		direction = domain.Incoming
 	}
 
-	event := TransferEvent{
+	event := domain.TransferEvent{
 		TxHash:    l.TxHash.Hex(),
 		LogIndex:  l.Index,
 		ChainID:   e.chain.ChainID,
-		Token:     noraTypes.Address(l.Address.Hex()),
+		Token:     domain.Address(l.Address.Hex()),
 		From:      from,
 		To:        to,
 		Amount:    new(big.Int).SetBytes(l.Data),
 		BlockNum:  l.BlockNumber,
 		BlockHash: l.BlockHash.Hex(),
 		Direction: direction,
-		Status:    Pending,
+		Status:    domain.Pending,
 		Timestamp: time.Now(),
 	}
 

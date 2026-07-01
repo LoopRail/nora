@@ -2,24 +2,24 @@ package config
 
 import (
 	"github.com/LoopRail/nora/internal/consts"
-	"github.com/LoopRail/nora/internal/types"
+	"github.com/LoopRail/nora/internal/domain"
 )
 
 const (
-	PermitEIP2612 types.PermitType = types.PermitType(consts.PermitEIP2612)
-	PermitNone    types.PermitType = types.PermitType(consts.PermitNone)
+	PermitEIP2612 domain.PermitType = domain.PermitType(consts.PermitEIP2612)
+	PermitNone    domain.PermitType = domain.PermitType(consts.PermitNone)
 )
 
 type ChainConfig struct {
-	ChainID       int64             `yaml:"chain_id"`
-	RPC           string            `yaml:"rpc"`
-	Confirmations int               `yaml:"confirmations"`
-	NetworkType   types.NetworkType `yaml:"network_type"`
-	Tokens        []types.Token     `yaml:"tokens"`
+	ChainID       int64              `yaml:"chain_id"`
+	RPC           string             `yaml:"rpc"`
+	Confirmations int                `yaml:"confirmations"`
+	NetworkType   domain.NetworkType `yaml:"network_type"`
+	Tokens        []domain.Token     `yaml:"tokens"`
 }
 
 // TokenBySymbol is a convenience lookup
-func (c *ChainConfig) TokenBySymbol(symbol string) (*types.Token, bool) {
+func (c *ChainConfig) TokenBySymbol(symbol string) (*domain.Token, bool) {
 	for i := range c.Tokens {
 		if c.Tokens[i].Symbol == symbol {
 			return &c.Tokens[i], true

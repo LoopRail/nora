@@ -1,4 +1,4 @@
-package indexer
+package http
 
 import (
 	"context"
@@ -7,16 +7,17 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/LoopRail/nora/internal/logger"
+	"github.com/LoopRail/nora/internal/infrastructure/logger"
+	"github.com/LoopRail/nora/internal/infrastructure/persistence"
 )
 
 // HealthServer exposes HTTP endpoints for health and metrics.
 type HealthServer struct {
 	addr   string
-	store  *MemoryStore // TODO: generalise when Store interface exposes Stats
+	store  *persistence.MemoryStore // TODO: generalise when Store interface exposes Stats
 }
 
-func NewHealthServer(addr string, store *MemoryStore) *HealthServer {
+func NewHealthServer(addr string, store *persistence.MemoryStore) *HealthServer {
 	return &HealthServer{addr: addr, store: store}
 }
 

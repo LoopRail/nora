@@ -1,18 +1,22 @@
-package indexer
+package pubsub
 
-import "context"
+import (
+	"context"
+
+	"github.com/LoopRail/nora/internal/domain"
+)
 
 // ChannelPublisher sends events over a Go channel.
 // It is safe for concurrent use by multiple ChainIndexers.
 type ChannelPublisher struct {
-	ch chan TransferEvent
+	ch chan domain.TransferEvent
 }
 
 func NewChannelPublisher(buf int) *ChannelPublisher {
-	return &ChannelPublisher{ch: make(chan TransferEvent, buf)}
+	return &ChannelPublisher{ch: make(chan domain.TransferEvent, buf)}
 }
 
-func (p *ChannelPublisher) Publish(ctx context.Context, event TransferEvent) error {
+func (p *ChannelPublisher) Publish(ctx context.Context, event domain.TransferEvent) error {
 	select {
 	case p.ch <- event:
 		return nil
@@ -22,7 +26,7 @@ func (p *ChannelPublisher) Publish(ctx context.Context, event TransferEvent) err
 }
 
 // C returns the receive-only end of the event channel.
-func (p *ChannelPublisher) C() <-chan TransferEvent {
+func (p *ChannelPublisher) C() <-chan domain.TransferEvent {
 	return p.ch
 }
 

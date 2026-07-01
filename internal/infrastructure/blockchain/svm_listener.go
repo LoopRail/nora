@@ -1,13 +1,15 @@
-package indexer
+package blockchain
 
 import (
 	"context"
 	"fmt"
 	"time"
 
-	"github.com/LoopRail/nora/internal/config"
 	"github.com/LoopRail/nora/internal/consts"
-	"github.com/LoopRail/nora/internal/logger"
+	"github.com/LoopRail/nora/internal/domain"
+	"github.com/LoopRail/nora/internal/infrastructure/config"
+	"github.com/LoopRail/nora/internal/infrastructure/logger"
+	"github.com/LoopRail/nora/internal/ports"
 )
 
 const svmPollInterval = consts.SVMPollInterval
@@ -16,11 +18,11 @@ const svmPollInterval = consts.SVMPollInterval
 // TODO: implement actual Solana websocket + polling.
 type SVMListener struct {
 	chain   config.ChainConfig
-	watched *AddressRegistry
-	pub     Publisher
+	watched *domain.AddressRegistry
+	pub     ports.Publisher
 }
 
-func NewSVMListener(chain config.ChainConfig, watched *AddressRegistry, pub Publisher) *SVMListener {
+func NewSVMListener(chain config.ChainConfig, watched *domain.AddressRegistry, pub ports.Publisher) *SVMListener {
 	return &SVMListener{
 		chain:   chain,
 		watched: watched,

@@ -6,7 +6,7 @@ import (
 	"crypto/sha512"
 	"fmt"
 
-	"github.com/LoopRail/nora/internal/types"
+	"github.com/LoopRail/nora/internal/domain"
 	"github.com/btcsuite/btcd/chaincfg"
 	"github.com/btcsuite/btcutil/hdkeychain"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -20,7 +20,7 @@ type HD struct {
 	seed   []byte
 }
 
-func (hd *HD) deriveEVM(index uint32, networkType types.NetworkType) (*types.DerivedWallet, error) {
+func (hd *HD) deriveEVM(index uint32, networkType domain.NetworkType) (*domain.DerivedWallet, error) {
 	path := derivationPath(index, networkType)
 
 	key := hd.master
@@ -39,19 +39,19 @@ func (hd *HD) deriveEVM(index uint32, networkType types.NetworkType) (*types.Der
 
 	privKey := ecPrivKey.ToECDSA()
 	address := crypto.PubkeyToAddress(privKey.PublicKey)
-	prKey, err := types.PrivateKeyFromEVM(privKey)
+	prKey, err := domain.PrivateKeyFromEVM(privKey)
 	if err != nil {
 		return nil, fmt.Errorf("wallet: failed to convert private key: %w", err)
 	}
 
-	return &types.DerivedWallet{
+	return &domain.DerivedWallet{
 		Index:      index,
-		Address:    types.AddressFromEVM(address),
+		Address:    domain.AddressFromEVM(address),
 		PrivateKey: prKey,
 	}, nil
 }
 
-func (hd *HD) deriveSVM(index uint32, networkType types.NetworkType) (*types.DerivedWallet, error) {
+func (hd *HD) deriveSVM(index uint32, networkType domain.NetworkType) (*domain.DerivedWallet, error) {
 	path := derivationPath(index, networkType)
 
 	mac := hmac.New(sha512.New, []byte("ed25519 seed"))
@@ -70,18 +70,18 @@ func (hd *HD) deriveSVM(index uint32, networkType types.NetworkType) (*types.Der
 	privKey := ed25519.NewKeyFromSeed(key)
 	pub := privKey.Public().(ed25519.PublicKey)
 
-	return &types.DerivedWallet{
+	return &domain.DerivedWallet{
 		Index:      index,
-		Address:    types.AddressFromSVM(pub),
-		PrivateKey: types.PrivateKeyFromSVM(privKey),
+		Address:    domain.AddressFromSVM(pub),
+		PrivateKey: domain.PrivateKeyFromSVM(privKey),
 	}, nil
 }
 
-func (hd *HD) Derive(index uint32, networkType types.NetworkType) (*types.DerivedWallet, error) {
+func (hd *HD) Derive(index uint32, networkType domain.NetworkType) (*domain.DerivedWallet, error) {
 	switch networkType {
-	case types.EVM:
+	case domain.EVM:
 		return hd.deriveEVM(index, networkType)
-	case types.SVM:
+	case domain.SVM:
 		return hd.deriveSVM(index, networkType)
 	default:
 		return nil, fmt.Errorf("wallet: unsupported network type: %s", networkType)

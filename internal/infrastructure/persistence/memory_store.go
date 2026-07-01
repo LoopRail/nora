@@ -1,8 +1,10 @@
-package indexer
+package persistence
 
 import (
 	"context"
 	"sync"
+
+	"github.com/LoopRail/nora/internal/domain"
 )
 
 // MemoryStore is an in-memory implementation of Store.
@@ -10,13 +12,13 @@ import (
 type MemoryStore struct {
 	mu       sync.RWMutex
 	blocks   map[int64]uint64
-	pending  map[int64]map[string]TransferEvent // chainID -> txHash -> event
+	pending  map[int64]map[string]domain.TransferEvent // chainID -> txHash -> event
 }
 
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
 		blocks:  make(map[int64]uint64),
-		pending: make(map[int64]map[string]TransferEvent),
+		pending: make(map[int64]map[string]domain.TransferEvent),
 	}
 }
 
@@ -33,21 +35,21 @@ func (s *MemoryStore) SaveLastBlock(_ context.Context, chainID int64, block uint
 	return nil
 }
 
-func (s *MemoryStore) SavePending(_ context.Context, chainID int64, event TransferEvent) error {
+func (s *MemoryStore) SavePending(_ context.Context, chainID int64, event domain.TransferEvent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.pending[chainID] == nil {
-		s.pending[chainID] = make(map[string]TransferEvent)
+		s.pending[chainID] = make(map[string]domain.TransferEvent)
 	}
 	s.pending[chainID][event.TxHash] = event
 	return nil
 }
 
-func (s *MemoryStore) LoadPending(_ context.Context, chainID int64) ([]TransferEvent, error) {
+func (s *MemoryStore) LoadPending(_ context.Context, chainID int64) ([]domain.TransferEvent, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	m := s.pending[chainID]
-	out := make([]TransferEvent, 0, len(m))
+	out := make([]domain.TransferEvent, 0, len(m))
 	for _, ev := range m {
 		out = append(out, ev)
 	}

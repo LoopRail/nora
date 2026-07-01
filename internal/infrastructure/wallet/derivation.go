@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 
 	"github.com/LoopRail/nora/internal/consts"
-	"github.com/LoopRail/nora/internal/types"
+	"github.com/LoopRail/nora/internal/domain"
 	"github.com/btcsuite/btcutil/hdkeychain"
 )
 
@@ -27,22 +27,22 @@ const (
 	change  = consts.BIP44ChangeExt
 )
 
-func CoinType(networkType types.NetworkType) uint32 {
+func CoinType(networkType domain.NetworkType) uint32 {
 	switch networkType {
-	case types.EVM:
+	case domain.EVM:
 		return uint32(coinTypeEVM)
-	case types.SVM:
+	case domain.SVM:
 		return uint32(coinTypeSolana)
 	default:
 		return uint32(coinTypeEVM)
 	}
 }
 
-func derivationPath(index uint32, networkType types.NetworkType) []uint32 {
+func derivationPath(index uint32, networkType domain.NetworkType) []uint32 {
 	coinType := CoinType(networkType)
 
 	switch networkType {
-	case types.SVM:
+	case domain.SVM:
 		return []uint32{
 			purpose,
 			coinType,

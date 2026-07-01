@@ -41,7 +41,7 @@ type PermitSignature struct {
 // SignPermit produces an EIP-2612 off-chain permit signature.
 // The deposit wallet signs — no ETH required at the deposit address.
 // // The pool wallet submits the permit + transferFrom on-chain.
-// func SignPermit(wallet *types.DerivedWallet, p PermitParams) (*PermitSignature, error) {
+// func SignPermit(wallet *domain.DerivedWallet, p PermitParams) (*PermitSignature, error) {
 // 	// Step 1: domain separator (unique per token + chain)
 // 	domainSep := crypto.Keccak256Hash(
 // 		domainTypeHash[:],
@@ -68,7 +68,7 @@ type PermitSignature struct {
 // 		structHash[:],
 // 	)
 //
-// 	privateKey, err := types.PrivateKeyFromEVM(wallet.PrivateKey)
+// 	privateKey, err := domain.PrivateKeyFromEVM(wallet.PrivateKey)
 // 	if err != nil {
 // 		return nil, fmt.Errorf("wallet: permit signing failed: %w", err)
 // 	}

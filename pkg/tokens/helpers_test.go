@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/LoopRail/nora/internal/config"
+	"github.com/LoopRail/nora/internal/infrastructure/config"
 	"github.com/LoopRail/nora/pkg/tokens"
 )
 

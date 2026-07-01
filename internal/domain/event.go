@@ -1,11 +1,10 @@
-package indexer
+package domain
 
 import (
 	"math/big"
 	"time"
 
 	"github.com/LoopRail/nora/internal/consts"
-	"github.com/LoopRail/nora/internal/types"
 )
 
 type Direction string
@@ -25,9 +24,9 @@ type TransferEvent struct {
 	TxHash    string        `json:"tx_hash"`
 	LogIndex  uint          `json:"log_index"`
 	ChainID   int64         `json:"chain_id"`
-	Token     types.Address `json:"token"`
-	From      types.Address `json:"from"`
-	To        types.Address `json:"to"`
+	Token     Address `json:"token"`
+	From      Address `json:"from"`
+	To        Address `json:"to"`
 	Amount    *big.Int      `json:"amount"`
 	BlockNum  uint64        `json:"block_num"`
 	BlockHash string        `json:"block_hash"`

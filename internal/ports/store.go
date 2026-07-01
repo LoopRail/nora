@@ -1,6 +1,10 @@
-package indexer
+package ports
 
-import "context"
+import (
+	"context"
+
+	"github.com/LoopRail/nora/internal/domain"
+)
 
 // Store persists indexer state across restarts.
 type Store interface {
@@ -12,10 +16,10 @@ type Store interface {
 	SaveLastBlock(ctx context.Context, chainID int64, block uint64) error
 
 	// SavePending stores an event that has not yet reached finality.
-	SavePending(ctx context.Context, chainID int64, event TransferEvent) error
+	SavePending(ctx context.Context, chainID int64, event domain.TransferEvent) error
 
 	// LoadPending returns all unconfirmed events for a chain.
-	LoadPending(ctx context.Context, chainID int64) ([]TransferEvent, error)
+	LoadPending(ctx context.Context, chainID int64) ([]domain.TransferEvent, error)
 
 	// DeletePending removes an event from the pending set (confirmed or reorged).
 	DeletePending(ctx context.Context, chainID int64, txHash string) error

@@ -1,4 +1,4 @@
-package indexer
+package application
 
 import (
 	"context"
@@ -8,8 +8,10 @@ import (
 
 	"github.com/ethereum/go-ethereum/ethclient"
 
-	"github.com/LoopRail/nora/internal/config"
-	"github.com/LoopRail/nora/internal/logger"
+	"github.com/LoopRail/nora/internal/domain"
+	"github.com/LoopRail/nora/internal/infrastructure/config"
+	"github.com/LoopRail/nora/internal/infrastructure/logger"
+	"github.com/LoopRail/nora/internal/ports"
 )
 
 const confirmationInterval = 10 * time.Second
@@ -19,11 +21,11 @@ const confirmationInterval = 10 * time.Second
 // It also detects re-orgs by comparing the stored block hash with the canonical chain.
 type ConfirmationTracker struct {
 	chain config.ChainConfig
-	store Store
-	pub   Publisher
+	store ports.Store
+	pub   ports.Publisher
 }
 
-func NewConfirmationTracker(chain config.ChainConfig, store Store, pub Publisher) *ConfirmationTracker {
+func NewConfirmationTracker(chain config.ChainConfig, store ports.Store, pub ports.Publisher) *ConfirmationTracker {
 	return &ConfirmationTracker{
 		chain: chain,
 		store: store,
@@ -100,7 +102,7 @@ func (ct *ConfirmationTracker) check(ctx context.Context, client *ethclient.Clie
 		}
 
 		// Event is confirmed.
-		ev.Status = Confirmed
+		ev.Status = domain.Confirmed
 		ev.Timestamp = time.Now()
 
 		if err := ct.pub.Publish(ctx, ev); err != nil {

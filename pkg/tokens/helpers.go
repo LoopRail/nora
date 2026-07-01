@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/LoopRail/nora/internal/config"
+	"github.com/LoopRail/nora/internal/infrastructure/config"
 	"gopkg.in/yaml.v3"
 )
 
