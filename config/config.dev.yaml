@@ -1,0 +1,11 @@
+env: dev
+storage:
+  redis:
+    redis_port: ${REDIS_PORT:-6379}
+    redis_host: ${REDIS_PORT:-redis}
+  database:
+    database_port: ${DATABASE_PORT:-5432}
+    database_host: ${DATABASE_HOST:-postgres}
+    database_name: ${DATABASE_NAME:-nora}
+    database_user: ${DATABASE_USER:-nora}
+    database_password: ${DATABASE_PASSWORD:-nora}
