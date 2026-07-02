@@ -30,6 +30,8 @@ vendor/
 Thumbs.db
 
 # Environment
-.env
+.env.dev
+.env.prod
+.env.staging
 .env.local
 bin/
