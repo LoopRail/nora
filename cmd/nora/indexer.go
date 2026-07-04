@@ -10,10 +10,12 @@ import (
 	"github.com/LoopRail/nora/internal/application"
 	"github.com/LoopRail/nora/internal/consts"
 	"github.com/LoopRail/nora/internal/domain"
+	"github.com/LoopRail/nora/internal/infrastructure/config"
 	httpsrv "github.com/LoopRail/nora/internal/infrastructure/http"
 	"github.com/LoopRail/nora/internal/infrastructure/logger"
 	"github.com/LoopRail/nora/internal/infrastructure/persistence"
 	"github.com/LoopRail/nora/internal/infrastructure/pubsub"
+	"github.com/LoopRail/nora/internal/ports"
 	"github.com/spf13/cobra"
 )
 
@@ -21,37 +23,68 @@ func (a *App) newIndexerCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "indexer",
 		Short: "Run the multi-chain deposit indexer",
-		RunE:  a.runIndexer,
+		Run:   a.runIndexer,
 	}
 	return cmd
 }
 
-func (a *App) runIndexer(_ *cobra.Command, _ []string) error {
+func (a *App) runIndexer(_ *cobra.Command, _ []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	logger.Info("config loaded", "chains", len(a.Config.Chain.Chains))
 
-	store := persistence.NewMemoryStore()
-	registry := persistence.NewMemoryAddressRegistry()
+	if a.redisClient == nil {
+		logger.Error("redis not available, indexer requires redis")
+		return
+	}
+
+	var wg sync.WaitGroup
+
+	store := persistence.NewRedisBlockStore(a.redisClient)
+	registry := persistence.NewRedisAddressStore(a.redisClient)
 	pub := pubsub.NewChannelPublisher(1000)
 
+	logger.Info("using redis persistence")
+
 	// Health server
-	var healthWg sync.WaitGroup
-	healthWg.Add(1)
+	startHealthServer(&wg, ctx, a.Config.Indexer.HealthAddr, store)
+
+	// Event processor
+	startEventProcessor(&wg, pub)
+
+	// Per-chain indexers + confirmation trackers
+	for name, chain := range a.Config.Chain.Chains {
+		startChainIndexer(&wg, ctx, name, chain, registry, pub, store)
+
+		if chain.NetworkType == domain.EVM {
+			startConfirmationTracker(&wg, ctx, name, chain, store, pub)
+		}
+	}
+
+	<-ctx.Done()
+	logger.Info("shutdown signal received, waiting for workers to stop")
+	stop()
+	pub.Close()
+	wg.Wait()
+	logger.Info("indexer shutdown complete")
+}
+
+func startHealthServer(wg *sync.WaitGroup, ctx context.Context, addr string, store ports.BlockStore) {
+	wg.Add(1)
 	go func() {
-		defer healthWg.Done()
-		h := httpsrv.NewHealthServer(a.Config.Indexer.HealthAddr, store)
+		defer wg.Done()
+		h := httpsrv.NewHealthServer(addr, store)
 		if err := h.Start(ctx); err != nil {
 			logger.Error("health server exited", "error", err)
 		}
 	}()
+}
 
-	// Event processor
-	var processorWg sync.WaitGroup
-	processorWg.Add(1)
+func startEventProcessor(wg *sync.WaitGroup, pub *pubsub.ChannelPublisher) {
+	wg.Add(1)
 	go func() {
-		defer processorWg.Done()
+		defer wg.Done()
 		for event := range pub.C() {
 			if event.Status == consts.StatusPending {
 				logger.Info("transfer detected (pending)",
@@ -75,45 +108,33 @@ func (a *App) runIndexer(_ *cobra.Command, _ []string) error {
 		}
 		logger.Info("event processor shutting down")
 	}()
+}
 
-	// Chain indexers
-	var indexersWg sync.WaitGroup
-	for name, chain := range a.Config.Chain.Chains {
-		ci, err := application.NewChainIndexer(ctx, name, chain, registry, pub, store)
-		if err != nil {
-			logger.Error("failed to create indexer", "chain", name, "error", err)
-			continue
-		}
-
-		indexersWg.Add(1)
-		go func(n string) {
-			defer indexersWg.Done()
-			logger.Info("starting chain indexer", "chain", n)
-			ci.Start()
-			logger.Info("chain indexer stopped", "chain", n)
-		}(name)
-
-		if chain.NetworkType == domain.EVM {
-			ct := application.NewConfirmationTracker(chain, store, pub)
-			indexersWg.Add(1)
-			go func(n string) {
-				defer indexersWg.Done()
-				logger.Info("starting confirmation tracker", "chain", n)
-				if err := ct.Start(ctx); err != nil {
-					logger.Error("confirmation tracker exited", "chain", n, "error", err)
-				}
-				logger.Info("confirmation tracker stopped", "chain", n)
-			}(name)
-		}
+func startChainIndexer(wg *sync.WaitGroup, ctx context.Context, name string, chain config.ChainConfig, registry ports.AddressRegistry, pub *pubsub.ChannelPublisher, store ports.BlockStore) {
+	ci, err := application.NewChainIndexer(ctx, name, chain, registry, pub, store)
+	if err != nil {
+		logger.Error("failed to create indexer", "chain", name, "error", err)
+		return
 	}
 
-	<-ctx.Done()
-	logger.Info("shutdown signal received, waiting for workers to stop")
-	stop()
-	indexersWg.Wait()
-	pub.Close()
-	processorWg.Wait()
-	healthWg.Wait()
-	logger.Info("indexer shutdown complete")
-	return nil
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		logger.Info("starting chain indexer", "chain", name)
+		ci.Start()
+		logger.Info("chain indexer stopped", "chain", name)
+	}()
+}
+
+func startConfirmationTracker(wg *sync.WaitGroup, ctx context.Context, name string, chain config.ChainConfig, store ports.BlockStore, pub *pubsub.ChannelPublisher) {
+	ct := application.NewConfirmationTracker(chain, store, pub)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		logger.Info("starting confirmation tracker", "chain", name)
+		if err := ct.Start(ctx); err != nil {
+			logger.Error("confirmation tracker exited", "chain", name, "error", err)
+		}
+		logger.Info("confirmation tracker stopped", "chain", name)
+	}()
 }
