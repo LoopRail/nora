@@ -26,7 +26,7 @@ func (r *RedisAddressRegistry) RemoveAddress(ctx context.Context, chainID int64,
 	key := fmt.Sprintf("watched:%d", chainID)
 	return r.redisClient.SRem(ctx, key, address).Err()
 }
-func (r *RedisAddressRegistry) Has(ctx context.Context, chainID int64, addr string) (bool, error) {
+func (r *RedisAddressRegistry) HasAddress(ctx context.Context, chainID int64, addr string) (bool, error) {
 	key := fmt.Sprintf("watched:%d", chainID)
 	return r.redisClient.SIsMember(ctx, key, addr).Result()
 }
