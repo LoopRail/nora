@@ -81,7 +81,7 @@ func run(cmd *cobra.Command, _ []string) error {
 	// Shared state
 	// -----------------------------------------------------------------------
 	store := persistence.NewMemoryStore()
-	registry := domain.NewAddressRegistry()
+	registry := persistence.NewMemoryAddressRegistry()
 	pub := pubsub.NewChannelPublisher(1000)
 
 	// -----------------------------------------------------------------------
