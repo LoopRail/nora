@@ -8,16 +8,16 @@ import (
 	"time"
 
 	"github.com/LoopRail/nora/internal/infrastructure/logger"
-	"github.com/LoopRail/nora/internal/infrastructure/persistence"
+	"github.com/LoopRail/nora/internal/ports"
 )
 
 // HealthServer exposes HTTP endpoints for health and metrics.
 type HealthServer struct {
-	addr   string
-	store  *persistence.MemoryStore // TODO: generalise when Store interface exposes Stats
+	addr  string
+	store ports.BlockStore
 }
 
-func NewHealthServer(addr string, store *persistence.MemoryStore) *HealthServer {
+func NewHealthServer(addr string, store ports.BlockStore) *HealthServer {
 	return &HealthServer{addr: addr, store: store}
 }
 
@@ -52,11 +52,15 @@ func (h *HealthServer) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
-func (h *HealthServer) handleMetrics(w http.ResponseWriter, _ *http.Request) {
-	blocks, pendingSets := h.store.Stats()
+func (h *HealthServer) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	blocks, pendingSets, err := h.store.Stats(r.Context())
+	if err != nil {
+		http.Error(w, `{"error":"stats unavailable"}`, http.StatusInternalServerError)
+		return
+	}
 	resp := map[string]any{
-		"chains_tracked":   blocks,
-		"pending_chains":   pendingSets,
+		"chains_tracked": blocks,
+		"pending_chains": pendingSets,
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
