@@ -9,22 +9,22 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-type RedisMemoryStore struct {
+type RedisBlockStore struct {
 	redisClient *redis.Client
 }
 
-func NewRedisMemoryStore(rc *redis.Client) *RedisMemoryStore {
-	return &RedisMemoryStore{
+func NewRedisBlockStore(rc *redis.Client) *RedisBlockStore {
+	return &RedisBlockStore{
 		redisClient: rc,
 	}
 }
-func (s *RedisMemoryStore) SaveLastBlock(ctx context.Context, chainID int64, block uint64) error {
+func (s *RedisBlockStore) SaveLastBlock(ctx context.Context, chainID int64, block uint64) error {
 	key := fmt.Sprintf("chain:%d", chainID)
 
 	return s.redisClient.HSet(ctx, key, "last_block", block).Err()
 }
 
-func (s *RedisMemoryStore) LoadLastBlock(ctx context.Context, chainID int64) (uint64, error) {
+func (s *RedisBlockStore) LoadLastBlock(ctx context.Context, chainID int64) (uint64, error) {
 	key := fmt.Sprintf("chain:%d", chainID)
 
 	block, err := s.redisClient.HGet(ctx, key, "last_block").Uint64()
@@ -38,7 +38,7 @@ func (s *RedisMemoryStore) LoadLastBlock(ctx context.Context, chainID int64) (ui
 	return block, nil
 }
 
-func (s *RedisMemoryStore) SavePending(ctx context.Context, chainID int64, event domain.TransferEvent) error {
+func (s *RedisBlockStore) SavePending(ctx context.Context, chainID int64, event domain.TransferEvent) error {
 	key := fmt.Sprintf("chain:%d:pending", chainID)
 
 	data, err := json.Marshal(event)
@@ -49,7 +49,7 @@ func (s *RedisMemoryStore) SavePending(ctx context.Context, chainID int64, event
 	return s.redisClient.HSet(ctx, key, event.TxHash, data).Err()
 }
 
-func (s *RedisMemoryStore) LoadPending(ctx context.Context, chainID int64) ([]domain.TransferEvent, error) {
+func (s *RedisBlockStore) LoadPending(ctx context.Context, chainID int64) ([]domain.TransferEvent, error) {
 	key := fmt.Sprintf("chain:%d:pending", chainID)
 
 	values, err := s.redisClient.HVals(ctx, key).Result()
@@ -69,13 +69,13 @@ func (s *RedisMemoryStore) LoadPending(ctx context.Context, chainID int64) ([]do
 	return events, nil
 }
 
-func (s *RedisMemoryStore) DeletePending(ctx context.Context, chainID int64, txHash string) error {
+func (s *RedisBlockStore) DeletePending(ctx context.Context, chainID int64, txHash string) error {
 	key := fmt.Sprintf("chain:%d:pending", chainID)
 
 	return s.redisClient.HDel(ctx, key, txHash).Err()
 }
 
-func (s *RedisMemoryStore) Stats(ctx context.Context) (blocks, pendingSets int64, err error) {
+func (s *RedisBlockStore) Stats(ctx context.Context) (blocks, pendingSets int64, err error) {
 	blockKeys, err := s.redisClient.Keys(ctx, "chain:*").Result()
 	if err != nil {
 		return 0, 0, err
