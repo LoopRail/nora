@@ -17,7 +17,7 @@ type ChainIndexer struct {
 	ctx     context.Context
 	name    string
 	chain   config.ChainConfig
-	watched *domain.AddressRegistry
+	watched ports.AddressRegistry
 	pub     ports.Publisher
 
 	listener ports.ChainListener
@@ -27,7 +27,7 @@ func NewChainIndexer(
 	ctx context.Context,
 	name string,
 	chain config.ChainConfig,
-	watched *domain.AddressRegistry,
+	watched ports.AddressRegistry,
 	pub ports.Publisher,
 	store ports.BlockStore,
 ) (*ChainIndexer, error) {

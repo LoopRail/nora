@@ -28,7 +28,7 @@ const evmPollInterval = consts.EVMPollInterval
 // EVMListener listens for ERC-20 Transfer events on EVM chains.
 type EVMListener struct {
 	chain   config.ChainConfig
-	watched *domain.AddressRegistry
+	watched ports.AddressRegistry
 	pub     ports.Publisher
 	store   ports.BlockStore
 
@@ -36,7 +36,7 @@ type EVMListener struct {
 	lastBlock uint64
 }
 
-func NewEVMListener(chain config.ChainConfig, watched *domain.AddressRegistry, pub ports.Publisher, store ports.BlockStore) *EVMListener {
+func NewEVMListener(chain config.ChainConfig, watched ports.AddressRegistry, pub ports.Publisher, store ports.BlockStore) *EVMListener {
 	return &EVMListener{
 		chain:   chain,
 		watched: watched,
@@ -214,8 +214,8 @@ func (e *EVMListener) handleLog(ctx context.Context, l ethtypes.Log) {
 	from := domain.Address(common.HexToAddress(l.Topics[1].Hex()).Hex())
 	to := domain.Address(common.HexToAddress(l.Topics[2].Hex()).Hex())
 
-	isIncoming := e.watched.Has(to)
-	isOutgoing := e.watched.Has(from)
+	isIncoming, _ := e.watched.HasAddress(ctx, e.chain.ChainID, string(to))
+	isOutgoing, _ := e.watched.HasAddress(ctx, e.chain.ChainID, string(from))
 	if !isIncoming && !isOutgoing {
 		return
 	}
