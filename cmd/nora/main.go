@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"io"
 	"os"
 
 	"github.com/LoopRail/nora/internal/infrastructure/config"
 	"github.com/LoopRail/nora/internal/infrastructure/logger"
+	"github.com/redis/go-redis/v9"
 	"github.com/spf13/cobra"
 )
 
@@ -14,8 +16,9 @@ import (
 // ---------------------------------------------------------------------------
 
 type App struct {
-	ConfigFile string
-	Config     *config.AppConfig
+	configFile  string
+	Config      *config.AppConfig
+	redisClient *redis.Client
 }
 
 func NewApp() *App {
@@ -24,13 +27,13 @@ func NewApp() *App {
 
 func (a *App) NewRootCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:              "nora",
-		Short:            "Nora multi-chain infrastructure",
+		Use:               "nora",
+		Short:             "Nora multi-chain infrastructure",
 		PersistentPreRunE: a.loadConfig,
 	}
 
 	cmd.PersistentFlags().StringVarP(
-		&a.ConfigFile,
+		&a.configFile,
 		"config", "c",
 		"config/config.dev.yaml",
 		"path to config file",
@@ -44,13 +47,20 @@ func (a *App) NewRootCmd() *cobra.Command {
 	return cmd
 }
 
+func (a *App) Close() {
+	if a.redisClient != nil {
+		a.redisClient.Close()
+	}
+}
+
 func (a *App) loadConfig(_ *cobra.Command, _ []string) error {
-	cfg, err := config.LoadConfig(a.ConfigFile)
+	cfg, err := config.LoadConfig(a.configFile)
 	if err != nil {
 		return err
 	}
 	a.Config = &cfg
 
+	// Logger
 	lvl := logger.LevelInfo
 	switch a.Config.Indexer.LogLevel {
 	case "debug":
@@ -61,11 +71,30 @@ func (a *App) loadConfig(_ *cobra.Command, _ []string) error {
 		lvl = logger.LevelError
 	}
 	logger.SetGlobal(logger.New(logger.Config{
-		Level:     lvl,
-		Writers:   []io.Writer{os.Stdout},
-		JSON:      a.Config.Indexer.LogJSON,
+		Level:   lvl,
+		Writers: []io.Writer{os.Stdout},
+		JSON:    a.Config.Indexer.LogJSON,
 	}))
 
+	err = a.createRedisClient()
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (a *App) createRedisClient() error {
+	// Redis client
+	a.redisClient = redis.NewClient(&redis.Options{
+		Addr:     a.Config.Storage.Redis.GetRedisAddr(),
+		Password: a.Config.Storage.Redis.Password,
+		DB:       0,
+	})
+	if err := a.redisClient.Ping(context.Background()).Err(); err != nil {
+		logger.Warn("redis unavailable", "error", err)
+		return err
+	}
 	return nil
 }
 
@@ -73,6 +102,8 @@ func (a *App) loadConfig(_ *cobra.Command, _ []string) error {
 
 func main() {
 	app := NewApp()
+	defer app.Close()
+
 	if err := app.NewRootCmd().Execute(); err != nil {
 		os.Exit(1)
 	}
