@@ -3,12 +3,36 @@ package config
 import (
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"strings"
+
+	"github.com/emperorsixpacks/yamlx"
 )
 
 type AppConfig struct {
-	storage StorageConfig `yaml:"storage,required"`
+	Env     EnvConfig     `yaml:"env,required"`
+	Storage StorageConfig `yaml:"storage,required"`
+	Server  ServerConfig  `yaml:"server,required"`
+	Chain   TokensConfig  `yaml:"chain,required"`
+	Indexer IndexerConfig `yaml:"indexer,required"`
+}
+
+type EnvConfig struct {
+	Environment string `yaml:"environment,required,enum=dev|staging|prod"`
+	Network     string `yaml:"network,required,enum=testnet|mainnet"`
+	EnvFile     string `yaml:"env_file,omitempty"`
+}
+
+type IndexerConfig struct {
+	HealthAddr string `yaml:"health_addr,required"`
+	LogLevel   string `yaml:"log_level,required,enum=debug|info|warn|error"`
+	LogJSON    bool   `yaml:"log_json,required"`
+}
+
+type ServerConfig struct {
+	Port int    `yaml:"port,required"`
+	Host string `yaml:"host,required"`
 }
 
 type StorageConfig struct {
@@ -93,4 +117,23 @@ func validate(required []string, config any) error {
 	}
 
 	return nil
+}
+
+func LoadConfig(path string) (AppConfig, error) {
+	var config AppConfig
+	out, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return AppConfig{}, errors.New("config file not found")
+	}
+	if os.IsPermission(err) {
+		return AppConfig{}, fmt.Errorf("permission denied: %w", err)
+	}
+	if err != nil {
+		return AppConfig{}, fmt.Errorf("read config: %w", err)
+	}
+	err = yamlx.Unmarshal(out, &config)
+	if err != nil {
+		return AppConfig{}, fmt.Errorf("Config file is not valid: %w", err)
+	}
+	return config, err
 }
