@@ -1,0 +1,32 @@
+package persistence
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/redis/go-redis/v9"
+)
+
+type RedisAddressRegistry struct {
+	redisClient *redis.Client
+}
+
+func NewRedisAddressStore(rc *redis.Client) *RedisAddressRegistry {
+	return &RedisAddressRegistry{
+		redisClient: rc,
+	}
+}
+
+func (r *RedisAddressRegistry) AddAddress(ctx context.Context, chainID int64, address string) error {
+	key := fmt.Sprintf("watched:%d", chainID)
+	return r.redisClient.SAdd(ctx, key, address).Err()
+}
+
+func (r *RedisAddressRegistry) RemoveAddress(ctx context.Context, chainID int64, address string) error {
+	key := fmt.Sprintf("watched:%d", chainID)
+	return r.redisClient.SRem(ctx, key, address).Err()
+}
+func (r *RedisAddressRegistry) Has(ctx context.Context, chainID int64, addr string) (bool, error) {
+	key := fmt.Sprintf("watched:%d", chainID)
+	return r.redisClient.SIsMember(ctx, key, addr).Result()
+}
