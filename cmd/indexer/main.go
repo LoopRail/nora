@@ -11,11 +11,11 @@ import (
 	"github.com/LoopRail/nora/internal/application"
 	"github.com/LoopRail/nora/internal/consts"
 	"github.com/LoopRail/nora/internal/domain"
+	"github.com/LoopRail/nora/internal/infrastructure/config"
+	httpsrv "github.com/LoopRail/nora/internal/infrastructure/http"
 	"github.com/LoopRail/nora/internal/infrastructure/logger"
 	"github.com/LoopRail/nora/internal/infrastructure/persistence"
 	"github.com/LoopRail/nora/internal/infrastructure/pubsub"
-	httpsrv "github.com/LoopRail/nora/internal/infrastructure/http"
-	"github.com/LoopRail/nora/pkg/tokens"
 	"github.com/spf13/cobra"
 )
 
@@ -35,19 +35,12 @@ func main() {
 	}
 
 	rootCmd.Flags().StringVarP(&configPath, "config", "c", "config/token.testnet.yaml", "path to token config file")
-	rootCmd.Flags().StringVarP(&logLevel, "log-level", "l", "info", "log level: debug|info|warn|error")
-	rootCmd.Flags().BoolVar(&logJSON, "log-json", false, "output logs as JSON")
-	rootCmd.Flags().StringVar(&healthAddr, "health-addr", ":9090", "address for health/metrics HTTP server")
-
 	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
 	}
 }
 
 func run(cmd *cobra.Command, _ []string) error {
-	// -----------------------------------------------------------------------
-	// Configure logger
-	// -----------------------------------------------------------------------
 	lvl := logger.LevelInfo
 	switch logLevel {
 	case "debug":
@@ -71,13 +64,13 @@ func run(cmd *cobra.Command, _ []string) error {
 	// Load configuration
 	// -----------------------------------------------------------------------
 	logger.Info("loading token config", "path", configPath)
-	cfg, err := tokens.Load(configPath)
+	cfg, err := config.LoadConfig(configPath)
 	if err != nil {
 		logger.Error("failed to load config", "error", err)
 		return err
 	}
 
-	chainCount := len(cfg.Chains)
+	chainCount := len(cfg.Chain.Chains)
 	if chainCount == 0 {
 		logger.Error("no chains configured")
 		return nil
@@ -142,7 +135,7 @@ func run(cmd *cobra.Command, _ []string) error {
 	// Start one indexer + confirmation tracker per chain.
 	// -----------------------------------------------------------------------
 	var indexersWg sync.WaitGroup
-	for name, chain := range cfg.Chains {
+	for name, chain := range cfg.Chain.Chains {
 		ci, err := application.NewChainIndexer(ctx, name, chain, registry, pub, store)
 		if err != nil {
 			logger.Error("failed to create indexer", "chain", name, "error", err)
