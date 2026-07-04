@@ -1,0 +1,7 @@
+bin/
+.git/
+.gitignore
+*.md
+Makefile
+config/config.prod.yaml
+config/config.staging.yaml

@@ -1,0 +1,71 @@
+services:
+  # ---------------------------------------------------------------------------
+  # PostgreSQL
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${DATABASE_NAME:-nora}
+      POSTGRES_USER: ${DATABASE_USER:-nora}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-nora}
+    ports:
+      - "${DATABASE_PORT:-5432}:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DATABASE_USER:-nora} -d ${DATABASE_NAME:-nora}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ---------------------------------------------------------------------------
+  # Redis
+  # ---------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ---------------------------------------------------------------------------
+  # Nora Indexer
+  # ---------------------------------------------------------------------------
+  indexer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command:
+      - "--config"
+      - "/app/config/config.dev.yaml"
+      - "--log-level"
+      - "${INDEXER_LOG_LEVEL:-info}"
+      - "--health-addr"
+      - "${INDEXER_HEALTH_ADDR:-:9090}"
+    ports:
+      - "${INDEXER_HEALTH_ADDR:-9090}:9090"
+    environment:
+      REDIS_PORT: "6379"
+      REDIS_HOST: redis
+      DATABASE_PORT: "5432"
+      DATABASE_HOST: postgres
+      DATABASE_NAME: ${DATABASE_NAME:-nora}
+      DATABASE_USER: ${DATABASE_USER:-nora}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-nora}
+    volumes:
+      - ./config:/app/config:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pg_data:
+  redis_data:
