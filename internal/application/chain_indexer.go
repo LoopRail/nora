@@ -29,7 +29,7 @@ func NewChainIndexer(
 	chain config.ChainConfig,
 	watched *domain.AddressRegistry,
 	pub ports.Publisher,
-	store ports.Store,
+	store ports.BlockStore,
 ) (*ChainIndexer, error) {
 	ci := &ChainIndexer{
 		ctx:     ctx,

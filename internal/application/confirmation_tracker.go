@@ -21,11 +21,11 @@ const confirmationInterval = 10 * time.Second
 // It also detects re-orgs by comparing the stored block hash with the canonical chain.
 type ConfirmationTracker struct {
 	chain config.ChainConfig
-	store ports.Store
+	store ports.BlockStore
 	pub   ports.Publisher
 }
 
-func NewConfirmationTracker(chain config.ChainConfig, store ports.Store, pub ports.Publisher) *ConfirmationTracker {
+func NewConfirmationTracker(chain config.ChainConfig, store ports.BlockStore, pub ports.Publisher) *ConfirmationTracker {
 	return &ConfirmationTracker{
 		chain: chain,
 		store: store,

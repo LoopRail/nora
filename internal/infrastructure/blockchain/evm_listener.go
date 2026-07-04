@@ -30,13 +30,13 @@ type EVMListener struct {
 	chain   config.ChainConfig
 	watched *domain.AddressRegistry
 	pub     ports.Publisher
-	store   ports.Store
+	store   ports.BlockStore
 
 	mu        sync.Mutex
 	lastBlock uint64
 }
 
-func NewEVMListener(chain config.ChainConfig, watched *domain.AddressRegistry, pub ports.Publisher, store ports.Store) *EVMListener {
+func NewEVMListener(chain config.ChainConfig, watched *domain.AddressRegistry, pub ports.Publisher, store ports.BlockStore) *EVMListener {
 	return &EVMListener{
 		chain:   chain,
 		watched: watched,
