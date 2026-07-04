@@ -1,15 +1,16 @@
 package main
 
 import (
-	"fmt"
+	"io"
 	"os"
 
 	"github.com/LoopRail/nora/internal/infrastructure/config"
+	"github.com/LoopRail/nora/internal/infrastructure/logger"
 	"github.com/spf13/cobra"
 )
 
 // ---------------------------------------------------------------------------
-// App holds shared state for all API commands.
+// App holds shared state for all commands.
 // ---------------------------------------------------------------------------
 
 type App struct {
@@ -23,9 +24,8 @@ func NewApp() *App {
 
 func (a *App) NewRootCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:              "api",
-		Short:            "Nora REST API server",
-		Long:             "Serves the Nora REST API for deposits, withdrawals, and wallet management.",
+		Use:              "nora",
+		Short:            "Nora multi-chain infrastructure",
 		PersistentPreRunE: a.loadConfig,
 	}
 
@@ -36,7 +36,10 @@ func (a *App) NewRootCmd() *cobra.Command {
 		"path to config file",
 	)
 
-	cmd.AddCommand(a.newServeCmd())
+	cmd.AddCommand(
+		a.newIndexerCmd(),
+		a.newAPICmd(),
+	)
 
 	return cmd
 }
@@ -47,24 +50,23 @@ func (a *App) loadConfig(_ *cobra.Command, _ []string) error {
 		return err
 	}
 	a.Config = &cfg
-	return nil
-}
 
-// ---------------------------------------------------------------------------
-// serve — starts the HTTP server.
-// ---------------------------------------------------------------------------
-
-func (a *App) newServeCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "serve",
-		Short: "Start the HTTP server",
-		RunE:  a.serve,
+	lvl := logger.LevelInfo
+	switch a.Config.Indexer.LogLevel {
+	case "debug":
+		lvl = logger.LevelDebug
+	case "warn":
+		lvl = logger.LevelWarn
+	case "error":
+		lvl = logger.LevelError
 	}
-}
+	logger.SetGlobal(logger.New(logger.Config{
+		Level:     lvl,
+		Writers:   []io.Writer{os.Stdout},
+		JSON:      a.Config.Indexer.LogJSON,
+	}))
 
-func (a *App) serve(_ *cobra.Command, _ []string) error {
-	fmt.Printf("nora API server starting on :%s\n", a.Config.Server.Host)
-	return fmt.Errorf("api server not yet implemented")
+	return nil
 }
 
 // ---------------------------------------------------------------------------

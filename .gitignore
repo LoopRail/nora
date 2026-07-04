@@ -1,7 +1,5 @@
 # Binaries
-nora
-cmd/api/api
-cmd/indexer/indexer
+/nora
 *.exe
 *.exe~
 *.dll

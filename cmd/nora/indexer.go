@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"io"
 	"os"
 	"os/signal"
 	"sync"
@@ -11,7 +10,6 @@ import (
 	"github.com/LoopRail/nora/internal/application"
 	"github.com/LoopRail/nora/internal/consts"
 	"github.com/LoopRail/nora/internal/domain"
-	"github.com/LoopRail/nora/internal/infrastructure/config"
 	httpsrv "github.com/LoopRail/nora/internal/infrastructure/http"
 	"github.com/LoopRail/nora/internal/infrastructure/logger"
 	"github.com/LoopRail/nora/internal/infrastructure/persistence"
@@ -19,82 +17,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// ---------------------------------------------------------------------------
-// App holds shared state for all indexer commands.
-// ---------------------------------------------------------------------------
-
-type App struct {
-	ConfigFile string
-	Config     *config.AppConfig
-}
-
-func NewApp() *App {
-	return &App{}
-}
-
-func (a *App) NewRootCmd() *cobra.Command {
+func (a *App) newIndexerCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "indexer",
-		Short: "Nora multi-chain deposit indexer",
-		Long:  "Listens for token transfers across configured EVM and SVM chains.",
-		PersistentPreRunE: a.loadConfig,
+		Short: "Run the multi-chain deposit indexer",
+		RunE:  a.runIndexer,
 	}
-
-	cmd.PersistentFlags().StringVarP(
-		&a.ConfigFile,
-		"config", "c",
-		"config/config.dev.yaml",
-		"path to config file",
-	)
-
-	cmd.AddCommand(a.newStartCmd())
-
 	return cmd
 }
 
-// ---------------------------------------------------------------------------
-// PersistentPreRunE — runs before every subcommand.
-// ---------------------------------------------------------------------------
-
-func (a *App) loadConfig(cmd *cobra.Command, _ []string) error {
-	cfg, err := config.LoadConfig(a.ConfigFile)
-	if err != nil {
-		return err
-	}
-	a.Config = &cfg
-
-	lvl := logger.LevelInfo
-	switch a.Config.Indexer.LogLevel {
-	case "debug":
-		lvl = logger.LevelDebug
-	case "warn":
-		lvl = logger.LevelWarn
-	case "error":
-		lvl = logger.LevelError
-	}
-	logger.SetGlobal(logger.New(logger.Config{
-		Level:     lvl,
-		Writers:   []io.Writer{os.Stdout},
-		AddSource: false,
-		JSON:      a.Config.Indexer.LogJSON,
-	}))
-
-	return nil
-}
-
-// ---------------------------------------------------------------------------
-// start — runs all chain indexers.
-// ---------------------------------------------------------------------------
-
-func (a *App) newStartCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "start",
-		Short: "Start all chain indexers",
-		RunE:  a.start,
-	}
-}
-
-func (a *App) start(_ *cobra.Command, _ []string) error {
+func (a *App) runIndexer(_ *cobra.Command, _ []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -104,6 +36,7 @@ func (a *App) start(_ *cobra.Command, _ []string) error {
 	registry := persistence.NewMemoryAddressRegistry()
 	pub := pubsub.NewChannelPublisher(1000)
 
+	// Health server
 	var healthWg sync.WaitGroup
 	healthWg.Add(1)
 	go func() {
@@ -114,6 +47,7 @@ func (a *App) start(_ *cobra.Command, _ []string) error {
 		}
 	}()
 
+	// Event processor
 	var processorWg sync.WaitGroup
 	processorWg.Add(1)
 	go func() {
@@ -142,6 +76,7 @@ func (a *App) start(_ *cobra.Command, _ []string) error {
 		logger.Info("event processor shutting down")
 	}()
 
+	// Chain indexers
 	var indexersWg sync.WaitGroup
 	for name, chain := range a.Config.Chain.Chains {
 		ci, err := application.NewChainIndexer(ctx, name, chain, registry, pub, store)
@@ -181,13 +116,4 @@ func (a *App) start(_ *cobra.Command, _ []string) error {
 	healthWg.Wait()
 	logger.Info("indexer shutdown complete")
 	return nil
-}
-
-// ---------------------------------------------------------------------------
-
-func main() {
-	app := NewApp()
-	if err := app.NewRootCmd().Execute(); err != nil {
-		os.Exit(1)
-	}
 }
