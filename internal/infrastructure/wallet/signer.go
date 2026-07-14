@@ -1,9 +1,13 @@
 package wallet
 
 import (
+	"crypto/ecdsa"
+	"encoding/hex"
+	"fmt"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 )
 
 var (
@@ -15,9 +19,6 @@ var (
 )
 
 // PermitParams holds everything needed to build and sign an EIP-2612 permit.
-// TokenName and TokenVersion come from the token contract (USDC = "USD Coin", "2").
-// Nonce must be fetched from the token contract for the owner address before signing.
-// Deadline is a unix timestamp — recommend now + 30 minutes.
 type PermitParams struct {
 	TokenAddress common.Address
 	TokenName    string // e.g. "USD Coin"
@@ -40,54 +41,56 @@ type PermitSignature struct {
 
 // SignPermit produces an EIP-2612 off-chain permit signature.
 // The deposit wallet signs — no ETH required at the deposit address.
-// // The pool wallet submits the permit + transferFrom on-chain.
-// func SignPermit(wallet *domain.DerivedWallet, p PermitParams) (*PermitSignature, error) {
-// 	// Step 1: domain separator (unique per token + chain)
-// 	domainSep := crypto.Keccak256Hash(
-// 		domainTypeHash[:],
-// 		crypto.Keccak256([]byte(p.TokenName)),    // keccak256(name)
-// 		crypto.Keccak256([]byte(p.TokenVersion)), // keccak256(version)
-// 		common.LeftPadBytes(p.ChainID.Bytes(), 32),
-// 		common.LeftPadBytes(p.TokenAddress.Bytes(), 32),
-// 	)
-//
-// 	// Step 2: struct hash
-// 	structHash := crypto.Keccak256Hash(
-// 		permitTypeHash[:],
-// 		common.LeftPadBytes(p.Owner.Bytes(), 32),
-// 		common.LeftPadBytes(p.Spender.Bytes(), 32),
-// 		common.LeftPadBytes(p.Value.Bytes(), 32),
-// 		common.LeftPadBytes(p.Nonce.Bytes(), 32),
-// 		common.LeftPadBytes(p.Deadline.Bytes(), 32),
-// 	)
-//
-// 	// Step 3: final EIP-712 digest → "\x19\x01" + domainSep + structHash
-// 	digest := crypto.Keccak256Hash(
-// 		[]byte("\x19\x01"),
-// 		domainSep[:],
-// 		structHash[:],
-// 	)
-//
-// 	privateKey, err := domain.PrivateKeyFromEVM(wallet.PrivateKey)
-// 	if err != nil {
-// 		return nil, fmt.Errorf("wallet: permit signing failed: %w", err)
-// 	}
-//
-// 	// Step 4: sign with deposit wallet private key
-// 	sig, err := crypto.Sign(digest.Bytes(), wallet.PrivateKey)
-// 	if err != nil {
-// 		return nil, fmt.Errorf("wallet: permit signing failed: %w", err)
-// 	}
-//
-// 	// go-ethereum returns [R || S || V] where V is 0 or 1
-// 	// EIP-2612 expects V = 27 or 28
-// 	var r, s [32]byte
-// 	copy(r[:], sig[:32])
-// 	copy(s[:], sig[32:64])
-//
-// 	return &PermitSignature{
-// 		V: sig[64] + 27,
-// 		R: r,
-// 		S: s,
-// 	}, nil
-// }
+// The pool wallet submits the permit + transferFrom on-chain.
+func SignPermit(privateKeyHex string, p PermitParams) (*PermitSignature, error) {
+	privateKey, err := crypto.HexToECDSA(privateKeyHex)
+	if err != nil {
+		return nil, fmt.Errorf("wallet: permit signing failed: %w", err)
+	}
+
+	domainSep := crypto.Keccak256(
+		domainTypeHash.Bytes(),
+		crypto.Keccak256([]byte(p.TokenName)),
+		crypto.Keccak256([]byte(p.TokenVersion)),
+		common.LeftPadBytes(p.ChainID.Bytes(), 32),
+		common.LeftPadBytes(p.TokenAddress.Bytes(), 32),
+	)
+
+	structHash := crypto.Keccak256(
+		permitTypeHash.Bytes(),
+		common.LeftPadBytes(p.Owner.Bytes(), 32),
+		common.LeftPadBytes(p.Spender.Bytes(), 32),
+		common.LeftPadBytes(p.Value.Bytes(), 32),
+		common.LeftPadBytes(p.Nonce.Bytes(), 32),
+		common.LeftPadBytes(p.Deadline.Bytes(), 32),
+	)
+
+	digest := crypto.Keccak256(
+		[]byte("\x19\x01"),
+		domainSep,
+		structHash,
+	)
+
+	sig, err := crypto.Sign(digest, privateKey)
+	if err != nil {
+		return nil, fmt.Errorf("wallet: permit signing failed: %w", err)
+	}
+
+	var r, s [32]byte
+	copy(r[:], sig[:32])
+	copy(s[:], sig[32:64])
+
+	return &PermitSignature{
+		V: sig[64] + 27,
+		R: r,
+		S: s,
+	}, nil
+}
+
+func privateKeyToECDSA(hexKey string) (*ecdsa.PrivateKey, error) {
+	keyBytes, err := hex.DecodeString(hexKey)
+	if err != nil {
+		return nil, err
+	}
+	return crypto.ToECDSA(keyBytes)
+}
