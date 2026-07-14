@@ -22,7 +22,7 @@ func (a Address) Type() NetworkType {
 		return EVM
 	}
 
-	if len(a) == 44 && a[0:2] == "3" {
+	if len(a) == 44 && a[0] == '3' {
 		return SVM
 	}
 
@@ -37,13 +37,13 @@ func AddressFromSVM(pub ed25519.PublicKey) Address {
 	return Address(base58.Encode(pub))
 }
 
-func PrivateKeyFromEVM(key *ecdsa.PrivateKey) (PrivateKey, error) {
-	keyBytes, err := key.Bytes()
-	if err != nil {
-		return PrivateKey(""), err
-	}
-	return PrivateKey(hex.EncodeToString(keyBytes)), nil
+func PrivateKeyFromEVM(key *ecdsa.PrivateKey) PrivateKey {
+	d := key.D.Bytes()
+	padded := make([]byte, (key.PublicKey.Curve.Params().BitSize+7)/8)
+	copy(padded[len(padded)-len(d):], d)
+	return PrivateKey(hex.EncodeToString(padded))
 }
+
 func PrivateKeyFromSVM(key ed25519.PrivateKey) PrivateKey {
 	return PrivateKey(base58.Encode(key))
 }

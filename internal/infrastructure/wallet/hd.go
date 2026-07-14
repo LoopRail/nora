@@ -39,10 +39,7 @@ func (hd *HD) deriveEVM(index uint32, networkType domain.NetworkType) (*domain.D
 
 	privKey := ecPrivKey.ToECDSA()
 	address := crypto.PubkeyToAddress(privKey.PublicKey)
-	prKey, err := domain.PrivateKeyFromEVM(privKey)
-	if err != nil {
-		return nil, fmt.Errorf("wallet: failed to convert private key: %w", err)
-	}
+	prKey := domain.PrivateKeyFromEVM(privKey)
 
 	return &domain.DerivedWallet{
 		Index:      index,
