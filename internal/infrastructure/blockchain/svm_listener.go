@@ -2,10 +2,18 @@ package blockchain
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"math/big"
+	"strconv"
+	"sync"
 	"time"
 
+	"github.com/gagliardetto/solana-go"
+	"github.com/gagliardetto/solana-go/rpc"
+
 	"github.com/LoopRail/nora/internal/consts"
+	"github.com/LoopRail/nora/internal/domain"
 	"github.com/LoopRail/nora/internal/infrastructure/config"
 	"github.com/LoopRail/nora/internal/infrastructure/logger"
 	"github.com/LoopRail/nora/internal/ports"
@@ -13,24 +21,41 @@ import (
 
 const svmPollInterval = consts.SVMPollInterval
 
-// SVMListener listens for SPL token transfers on Solana.
-// TODO: implement actual Solana websocket + polling.
+var confirmationStatusFinalized = rpc.ConfirmationStatusType("finalized")
+
 type SVMListener struct {
 	chain   config.ChainConfig
 	watched ports.AddressRegistry
 	pub     ports.Publisher
+	store   ports.BlockStore
+
+	mu       sync.Mutex
+	lastSlot uint64
+	seenSigs map[string]struct{}
 }
 
-func NewSVMListener(chain config.ChainConfig, watched ports.AddressRegistry, pub ports.Publisher) *SVMListener {
+func NewSVMListener(chain config.ChainConfig, watched ports.AddressRegistry, pub ports.Publisher, store ports.BlockStore) *SVMListener {
 	return &SVMListener{
-		chain:   chain,
-		watched: watched,
-		pub:     pub,
+		chain:    chain,
+		watched:  watched,
+		pub:      pub,
+		store:    store,
+		seenSigs: make(map[string]struct{}),
 	}
 }
 
 func (s *SVMListener) Start(ctx context.Context) error {
-	logger.Info("svm listener starting (not yet implemented)", "chain_id", s.chain.ChainID)
+	logger.Info("svm listener starting", "chain_id", s.chain.ChainID)
+
+	lb, err := s.store.LoadLastBlock(ctx, s.chain.ChainID)
+	if err != nil {
+		logger.Warn("failed to load last slot", "chain_id", s.chain.ChainID, "error", err)
+	} else if lb > 0 {
+		s.lastSlot = lb
+		logger.Info("resuming from slot", "chain_id", s.chain.ChainID, "slot", lb)
+	}
+
+	client := rpc.New(s.chain.RPC)
 
 	ticker := time.NewTicker(svmPollInterval)
 	defer ticker.Stop()
@@ -40,14 +65,257 @@ func (s *SVMListener) Start(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			// TODO: poll Solana RPC for SPL token transfers
-			// involving watched addresses.
+			if err := s.poll(ctx, client); err != nil {
+				logger.Error("svm poll failed", "chain_id", s.chain.ChainID, "error", err)
+			}
 		}
 	}
 }
 
-// Unsupported returns an error for methods that should not be called
-// until the SVM listener is fully implemented.
-func (s *SVMListener) unsupported() error {
-	return fmt.Errorf("svm listener not yet implemented")
+func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) error {
+	addrs, err := s.watched.ListAddresses(ctx, s.chain.ChainID)
+	if err != nil {
+		return fmt.Errorf("list addresses: %w", err)
+	}
+	if len(addrs) == 0 {
+		return nil
+	}
+
+	mint, err := s.usdcMint()
+	if err != nil {
+		return fmt.Errorf("usdc mint: %w", err)
+	}
+
+	for _, addrStr := range addrs {
+		owner, err := solana.PublicKeyFromBase58(addrStr)
+		if err != nil {
+			logger.Warn("invalid watched address", "addr", addrStr, "error", err)
+			continue
+		}
+
+		ata := getAssociatedTokenAddress(mint, owner)
+
+		if err := s.pollATA(ctx, client, ata, owner); err != nil {
+			logger.Warn("poll ATA failed", "ata", ata.String(), "error", err)
+		}
+	}
+
+	return nil
 }
+
+func (s *SVMListener) pollATA(ctx context.Context, client *rpc.Client, ata solana.PublicKey, owner solana.PublicKey) error {
+	limit := 20
+
+	sigs, err := client.GetSignaturesForAddressWithOpts(ctx, ata, &rpc.GetSignaturesForAddressOpts{
+		Commitment: rpc.CommitmentConfirmed,
+		Limit:      &limit,
+	})
+	if err != nil {
+		return fmt.Errorf("get signatures: %w", err)
+	}
+
+	s.mu.Lock()
+	lastSlot := s.lastSlot
+	s.mu.Unlock()
+
+	for i := len(sigs) - 1; i >= 0; i-- {
+		sig := sigs[i]
+
+		sigStr := sig.Signature.String()
+
+		s.mu.Lock()
+		if _, ok := s.seenSigs[sigStr]; ok {
+			s.mu.Unlock()
+			continue
+		}
+		s.seenSigs[sigStr] = struct{}{}
+		s.mu.Unlock()
+
+		if sig.Slot <= lastSlot {
+			continue
+		}
+
+		event, err := s.fetchAndParse(ctx, client, sig, owner)
+		if err != nil {
+			logger.Warn("fetch tx failed", "sig", sigStr, "error", err)
+			continue
+		}
+		if event == nil {
+			continue
+		}
+
+		if err := s.store.SavePending(ctx, s.chain.ChainID, *event); err != nil {
+			logger.Error("failed to save pending event", "chain_id", s.chain.ChainID, "tx", event.TxHash, "error", err)
+		}
+
+		if err := s.pub.Publish(ctx, *event); err != nil {
+			logger.Error("publish failed", "chain_id", s.chain.ChainID, "error", err)
+		}
+
+		if sig.Slot > lastSlot {
+			lastSlot = sig.Slot
+		}
+	}
+
+	if lastSlot > s.lastSlot {
+		s.mu.Lock()
+		s.lastSlot = lastSlot
+		s.mu.Unlock()
+
+		if err := s.store.SaveLastBlock(ctx, s.chain.ChainID, lastSlot); err != nil {
+			logger.Warn("failed to save last slot", "chain_id", s.chain.ChainID, "error", err)
+		}
+	}
+
+	return nil
+}
+
+func (s *SVMListener) fetchAndParse(ctx context.Context, client *rpc.Client, sig *rpc.TransactionSignature, owner solana.PublicKey) (*domain.TransferEvent, error) {
+	maxVer := uint64(0)
+	parsed, err := client.GetParsedTransaction(ctx, sig.Signature, &rpc.GetParsedTransactionOpts{
+		Commitment:                     rpc.CommitmentConfirmed,
+		MaxSupportedTransactionVersion: &maxVer,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("get parsed tx: %w", err)
+	}
+	if parsed == nil || parsed.Transaction == nil || parsed.Meta == nil {
+		return nil, nil
+	}
+	if parsed.Meta.Err != nil {
+		return nil, nil
+	}
+
+	mint, _ := s.usdcMint()
+
+	for _, inst := range parsed.Transaction.Message.Instructions {
+		if inst.ProgramId != solana.TokenProgramID {
+			continue
+		}
+		if inst.Parsed == nil {
+			continue
+		}
+
+		parsedJSON, err := json.Marshal(inst.Parsed)
+		if err != nil {
+			continue
+		}
+
+		var ixInfo struct {
+			Info map[string]any `json:"info"`
+			Type string         `json:"type"`
+		}
+		if err := json.Unmarshal(parsedJSON, &ixInfo); err != nil {
+			continue
+		}
+
+		ixType := ixInfo.Type
+		info := ixInfo.Info
+
+		if ixType != "transfer" && ixType != "transferChecked" {
+			continue
+		}
+
+		sourceStr, _ := info["source"].(string)
+		destStr, _ := info["destination"].(string)
+		if sourceStr == "" || destStr == "" {
+			sourceStr, _ = info["from"].(string)
+			destStr, _ = info["to"].(string)
+		}
+
+		source, err := solana.PublicKeyFromBase58(sourceStr)
+		if err != nil {
+			continue
+		}
+		dest, err := solana.PublicKeyFromBase58(destStr)
+		if err != nil {
+			continue
+		}
+
+		if ixType == "transferChecked" {
+			tokenMintStr, _ := info["mint"].(string)
+			if tokenMintStr != "" && mint.String() != tokenMintStr {
+				continue
+			}
+		}
+
+		if source != owner && dest != owner {
+			continue
+		}
+
+		amount := parseTokenAmount(info)
+		if amount == 0 {
+			continue
+		}
+
+		direction := domain.Outgoing
+		if dest == owner {
+			direction = domain.Incoming
+		}
+
+		status := domain.Pending
+		if sig.ConfirmationStatus == confirmationStatusFinalized {
+			status = domain.Confirmed
+		}
+
+		event := domain.TransferEvent{
+			TxHash:    sig.Signature.String(),
+			LogIndex:  0,
+			ChainID:   s.chain.ChainID,
+			Token:     domain.Address(mint.String()),
+			From:      domain.Address(source.String()),
+			To:        domain.Address(dest.String()),
+			Amount:    new(big.Int).SetUint64(amount),
+			BlockNum:  sig.Slot,
+			BlockHash: "",
+			Direction: direction,
+			Status:    status,
+			Timestamp: time.Now(),
+		}
+
+		return &event, nil
+	}
+
+	return nil, nil
+}
+
+func parseTokenAmount(info map[string]any) uint64 {
+	if ta, ok := info["tokenAmount"].(map[string]interface{}); ok {
+		if raw, ok := ta["amount"].(string); ok {
+			v, _ := strconv.ParseUint(raw, 10, 64)
+			return v
+		}
+		if ui, ok := ta["uiAmount"].(float64); ok {
+			return uint64(ui)
+		}
+	}
+	if raw, ok := info["amount"].(string); ok {
+		v, _ := strconv.ParseUint(raw, 10, 64)
+		return v
+	}
+	return 0
+}
+
+func (s *SVMListener) usdcMint() (solana.PublicKey, error) {
+	for _, tok := range s.chain.Tokens {
+		if tok.Symbol == "USDC" {
+			return solana.PublicKeyFromBase58(tok.Address)
+		}
+	}
+	if len(s.chain.Tokens) > 0 {
+		return solana.PublicKeyFromBase58(s.chain.Tokens[0].Address)
+	}
+	return solana.PublicKey{}, fmt.Errorf("no token configured for chain %d", s.chain.ChainID)
+}
+
+func getAssociatedTokenAddress(mint, owner solana.PublicKey) solana.PublicKey {
+	seeds := [][]byte{
+		owner.Bytes(),
+		solana.TokenProgramID.Bytes(),
+		mint.Bytes(),
+	}
+	addr, _ := solana.CreateProgramAddress(seeds, solana.SPLAssociatedTokenAccountProgramID)
+	return addr
+}
+
+var _ ports.ChainListener = (*SVMListener)(nil)

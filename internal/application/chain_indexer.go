@@ -43,7 +43,7 @@ func NewChainIndexer(
 	case domain.EVM:
 		ci.listener = blockchain.NewEVMListener(chain, watched, pub, store)
 	case domain.SVM:
-		ci.listener = blockchain.NewSVMListener(chain, watched, pub)
+		ci.listener = blockchain.NewSVMListener(chain, watched, pub, store)
 	default:
 		return nil, fmt.Errorf("unsupported network type: %s", chain.NetworkType)
 	}

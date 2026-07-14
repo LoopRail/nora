@@ -30,3 +30,8 @@ func (r *RedisAddressRegistry) HasAddress(ctx context.Context, chainID int64, ad
 	key := fmt.Sprintf("watched:%d", chainID)
 	return r.redisClient.SIsMember(ctx, key, addr).Result()
 }
+
+func (r *RedisAddressRegistry) ListAddresses(ctx context.Context, chainID int64) ([]string, error) {
+	key := fmt.Sprintf("watched:%d", chainID)
+	return r.redisClient.SMembers(ctx, key).Result()
+}

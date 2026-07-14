@@ -19,4 +19,5 @@ type AddressRegistry interface {
 	AddAddress(ctx context.Context, chainID int64, address string) error
 	RemoveAddress(ctx context.Context, chainID int64, address string) error
 	HasAddress(ctx context.Context, chainID int64, address string) (bool, error)
+	ListAddresses(ctx context.Context, chainID int64) ([]string, error)
 }
