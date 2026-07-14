@@ -41,12 +41,9 @@ services:
       context: .
       dockerfile: Dockerfile
     command:
+      - "indexer"
       - "--config"
       - "/app/config/config.dev.yaml"
-      - "--log-level"
-      - "${INDEXER_LOG_LEVEL:-info}"
-      - "--health-addr"
-      - "${INDEXER_HEALTH_ADDR:-:9090}"
     ports:
       - "${INDEXER_HEALTH_ADDR:-9090}:9090"
     environment:

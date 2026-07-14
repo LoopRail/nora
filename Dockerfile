@@ -9,7 +9,7 @@ RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=linux go build -o /bin/nora ./cmd/indexer
+RUN CGO_ENABLED=0 GOOS=linux go build -o /bin/nora ./cmd/nora
 
 # ---------------------------------------------------------------------------
 FROM alpine:3.21
