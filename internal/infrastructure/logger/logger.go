@@ -129,14 +129,18 @@ func (l *Logger) With(args ...any) *Logger {
 // Convenience wrappers on the global logger
 // ---------------------------------------------------------------------------
 
-func Debug(msg string, args ...any)                 { Get().Debug(msg, args...) }
-func Info(msg string, args ...any)                  { Get().Info(msg, args...) }
-func Warn(msg string, args ...any)                  { Get().Warn(msg, args...) }
-func Error(msg string, args ...any)                 { Get().Error(msg, args...) }
-func DebugContext(ctx context.Context, msg string, args ...any) { Get().DebugContext(ctx, msg, args...) }
-func InfoContext(ctx context.Context, msg string, args ...any)  { Get().InfoContext(ctx, msg, args...) }
-func WarnContext(ctx context.Context, msg string, args ...any)  { Get().WarnContext(ctx, msg, args...) }
-func ErrorContext(ctx context.Context, msg string, args ...any) { Get().ErrorContext(ctx, msg, args...) }
+func Debug(msg string, args ...any) { Get().Debug(msg, args...) }
+func Info(msg string, args ...any)  { Get().Info(msg, args...) }
+func Warn(msg string, args ...any)  { Get().Warn(msg, args...) }
+func Error(msg string, args ...any) { Get().Error(msg, args...) }
+func DebugContext(ctx context.Context, msg string, args ...any) {
+	Get().DebugContext(ctx, msg, args...)
+}
+func InfoContext(ctx context.Context, msg string, args ...any) { Get().InfoContext(ctx, msg, args...) }
+func WarnContext(ctx context.Context, msg string, args ...any) { Get().WarnContext(ctx, msg, args...) }
+func ErrorContext(ctx context.Context, msg string, args ...any) {
+	Get().ErrorContext(ctx, msg, args...)
+}
 
 // ---------------------------------------------------------------------------
 // Legacy-style printf helpers (easy drop-in replacement for log.Printf)

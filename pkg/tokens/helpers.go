@@ -5,7 +5,7 @@ import (
 	"os"
 
 	"github.com/LoopRail/nora/internal/infrastructure/config"
-	"gopkg.in/yaml.v3"
+	"github.com/emperorsixpacks/yamlx"
 )
 
 func Load(path string) (*config.TokensConfig, error) {
@@ -15,7 +15,7 @@ func Load(path string) (*config.TokensConfig, error) {
 	}
 
 	var cfg config.TokensConfig
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
+	if err := yamlx.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("decode config: %w", err)
 	}
 

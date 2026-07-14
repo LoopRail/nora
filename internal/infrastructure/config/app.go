@@ -27,7 +27,7 @@ type EnvConfig struct {
 type IndexerConfig struct {
 	HealthAddr string `yaml:"health_addr,required"`
 	LogLevel   string `yaml:"log_level,required,enum=debug|info|warn|error"`
-	LogJSON    bool   `yaml:"log_json,required"`
+	LogJSON    bool   `yaml:"log_json"`
 }
 
 type ServerConfig struct {

@@ -55,8 +55,8 @@ const (
 // ---------------------------------------------------------------------------
 
 const (
-	EVMPollInterval  = 12 * time.Second
-	SVMPollInterval  = 400 * time.Millisecond
+	EVMPollInterval = 12 * time.Second
+	SVMPollInterval = 400 * time.Millisecond
 )
 
 // ---------------------------------------------------------------------------

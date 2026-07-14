@@ -54,6 +54,7 @@ func (a *App) Close() {
 }
 
 func (a *App) loadConfig(_ *cobra.Command, _ []string) error {
+	logger.Info("loading config", "file", a.configFile)
 	cfg, err := config.LoadConfig(a.configFile)
 	if err != nil {
 		return err
@@ -75,6 +76,8 @@ func (a *App) loadConfig(_ *cobra.Command, _ []string) error {
 		Writers: []io.Writer{os.Stdout},
 		JSON:    a.Config.Indexer.LogJSON,
 	}))
+
+	logger.Info("config loaded", "chains", len(a.Config.Chain.Chains))
 
 	err = a.createRedisClient()
 	if err != nil {
