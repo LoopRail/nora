@@ -1,4 +1,4 @@
-!env? ./config/.env.dev
+!env? .env.dev
 env:
   environment: dev
   network: testnet
@@ -15,7 +15,7 @@ storage:
 server:
   port: ${SERVER_PORT:-8080}
   host: ${SERVER_HOST:-0.0.0.0}
-chain: !if $env.network == "testnet" !include ./config/testnet.yaml:? else !include ./config/mainnet.yaml:?
+chain: !if $env.network == "testnet" !include testnet.yaml:? else !include mainnet.yaml:?
 indexer:
   health_addr: ${INDEXER_HEALTH_ADDR:-:9090}
   log_level: ${INDEXER_LOG_LEVEL:-info}
