@@ -1,7 +1,38 @@
+# Binaries
+/nora
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+*.prof
+
+# Dependency directories
+vendor/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
 bin/
-.git/
+dump.rdb
+
+# Docker
+docker-compose.yml
+Dockerfile
+.dockerignore
+.git
 .gitignore
-*.md
-Makefile
-config/config.prod.yaml
-config/config.staging.yaml
