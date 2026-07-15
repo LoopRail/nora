@@ -40,7 +40,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    user: root
     command:
       - "indexer"
       - "--config"
@@ -56,8 +55,6 @@ services:
       DATABASE_USER: ${DATABASE_USER:-nora}
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:-nora}
       INDEXER_LOG_JSON: "true"
-    volumes:
-      - ./config:/app/config
     depends_on:
       postgres:
         condition: service_healthy

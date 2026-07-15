@@ -15,6 +15,7 @@ FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata
 
 COPY --from=builder /bin/nora /bin/nora
+COPY --from=builder /app/config /app/config
 
 EXPOSE 9090
 
