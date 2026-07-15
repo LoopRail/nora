@@ -20,3 +20,12 @@ indexer:
   health_addr: ${INDEXER_HEALTH_ADDR:-:9090}
   log_level: ${INDEXER_LOG_LEVEL:-info}
   log_json: ${INDEXER_LOG_JSON:-false}
+sentry:
+  enabled: ${SENTRY_ENABLED:-false}
+  dsn: ${SENTRY_DSN:-}
+  environment: ${SENTRY_ENVIRONMENT:-dev}
+  traces_sample_rate: ${SENTRY_TRACES_SAMPLE_RATE:-0.1}
+grafana:
+  enabled: ${GRAFANA_API_ENABLED:-true}
+  url: ${GRAFANA_URL:-http://grafana:3000}
+  api_key: ${GRAFANA_API_KEY:-}

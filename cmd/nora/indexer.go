@@ -11,10 +11,12 @@ import (
 	"github.com/LoopRail/nora/internal/consts"
 	"github.com/LoopRail/nora/internal/domain"
 	"github.com/LoopRail/nora/internal/infrastructure/config"
+	grafanainfra "github.com/LoopRail/nora/internal/infrastructure/grafana"
 	httpsrv "github.com/LoopRail/nora/internal/infrastructure/http"
 	"github.com/LoopRail/nora/internal/infrastructure/logger"
 	"github.com/LoopRail/nora/internal/infrastructure/persistence"
 	"github.com/LoopRail/nora/internal/infrastructure/pubsub"
+	sentryinfra "github.com/LoopRail/nora/internal/infrastructure/sentry"
 	"github.com/LoopRail/nora/internal/ports"
 	"github.com/spf13/cobra"
 )
@@ -32,7 +34,18 @@ func (a *App) runIndexer(_ *cobra.Command, _ []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	flushSentry := sentryinfra.Init(a.Config.Sentry)
+	defer flushSentry()
+
 	logger.Info("config loaded", "chains", len(a.Config.Chain.Chains))
+
+	// Push Grafana dashboard (auto-generated from chain config)
+	if a.Config.Grafana.Enabled {
+		gf := grafanainfra.NewClient(a.Config.Grafana)
+		if err := gf.PushDashboard(a.Config.Chain.Chains); err != nil {
+			logger.Warn("grafana dashboard push failed (non-fatal)", "error", err)
+		}
+	}
 
 	if a.redisClient == nil {
 		logger.Error("redis not available, indexer requires redis")
@@ -55,6 +68,8 @@ func (a *App) runIndexer(_ *cobra.Command, _ []string) {
 
 	// Per-chain indexers + confirmation trackers
 	for name, chain := range a.Config.Chain.Chains {
+		chain.Name = name
+		a.Config.Chain.Chains[name] = chain
 		startChainIndexer(&wg, ctx, name, chain, registry, pub, store)
 
 		if chain.NetworkType == domain.EVM {
@@ -114,6 +129,7 @@ func startChainIndexer(wg *sync.WaitGroup, ctx context.Context, name string, cha
 	ci, err := application.NewChainIndexer(ctx, name, chain, registry, pub, store)
 	if err != nil {
 		logger.Error("failed to create indexer", "chain", name, "error", err)
+		sentryinfra.CaptureTransferError(name, chain.ChainID, err)
 		return
 	}
 

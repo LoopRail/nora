@@ -16,6 +16,8 @@ type AppConfig struct {
 	Server  ServerConfig  `yaml:"server,required"`
 	Chain   TokensConfig  `yaml:"chain,required"`
 	Indexer IndexerConfig `yaml:"indexer,required"`
+	Sentry  SentryConfig  `yaml:"sentry,omitempty"`
+	Grafana GrafanaConfig `yaml:"grafana,omitempty"`
 }
 
 type EnvConfig struct {
@@ -28,6 +30,19 @@ type IndexerConfig struct {
 	HealthAddr string `yaml:"health_addr,required"`
 	LogLevel   string `yaml:"log_level,required,enum=debug|info|warn|error"`
 	LogJSON    bool   `yaml:"log_json"`
+}
+
+type SentryConfig struct {
+	DSN              string  `yaml:"dsn,omitempty"`
+	Environment      string  `yaml:"environment,omitempty"`
+	TracesSampleRate float64 `yaml:"traces_sample_rate,omitempty"`
+	Enabled          bool    `yaml:"enabled,omitempty"`
+}
+
+type GrafanaConfig struct {
+	URL      string `yaml:"url,omitempty"`
+	APIKey   string `yaml:"api_key,omitempty"`
+	Enabled  bool   `yaml:"enabled,omitempty"`
 }
 
 type ServerConfig struct {
