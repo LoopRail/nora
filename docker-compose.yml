@@ -68,7 +68,7 @@ services:
   # Loki (log aggregation)
   # ---------------------------------------------------------------------------
   loki:
-    image: grafana/loki:3.0.0
+    image: grafana/loki:latest
     command: -config.file=/etc/loki/loki-config.yaml
     ports:
       - "${LOKI_PORT:-3100}:3100"

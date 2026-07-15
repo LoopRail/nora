@@ -11,14 +11,13 @@ common:
       rules_directory: /loki/rules
   replication_factor: 1
   ring:
-    instance_addr: 127.0.0.1
     kvstore:
       store: inmemory
 
 schema_config:
   configs:
     - from: "2024-01-01"
-      store: tsdb
+      store: boltdb-shipper
       object_store: filesystem
       schema: v13
       index:
