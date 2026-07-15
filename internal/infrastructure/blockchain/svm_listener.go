@@ -78,6 +78,7 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) error {
 		return fmt.Errorf("list addresses: %w", err)
 	}
 	if len(addrs) == 0 {
+		logger.Info("svm poll: no watched addresses, waiting", "chain_id", s.chain.ChainID)
 		return nil
 	}
 
@@ -113,6 +114,8 @@ func (s *SVMListener) pollATA(ctx context.Context, client *rpc.Client, ata solan
 	if err != nil {
 		return fmt.Errorf("get signatures: %w", err)
 	}
+
+	logger.Info("svm poll: fetched signatures", "ata", ata.String(), "count", len(sigs))
 
 	s.mu.Lock()
 	lastSlot := s.lastSlot

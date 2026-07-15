@@ -168,14 +168,18 @@ func (e *EVMListener) poll(ctx context.Context, client *ethclient.Client) error 
 		e.mu.Lock()
 		e.lastBlock = head
 		e.mu.Unlock()
+		logger.Info("evm indexer initialized at head block", "chain_id", e.chain.ChainID, "block", head)
 		if err := e.store.SaveLastBlock(ctx, e.chain.ChainID, head); err != nil {
 			logger.Warn("failed to save last block", "chain_id", e.chain.ChainID, "error", err)
 		}
 		return nil
 	}
 	if fromBlock >= head {
+		logger.Debug("evm poll: no new blocks", "chain_id", e.chain.ChainID, "head", head)
 		return nil
 	}
+
+	logger.Info("evm poll: scanning blocks", "chain_id", e.chain.ChainID, "from", fromBlock, "to", head)
 
 	logs, err := client.FilterLogs(ctx, ethereum.FilterQuery{
 		FromBlock: new(big.Int).SetUint64(fromBlock),
@@ -185,6 +189,10 @@ func (e *EVMListener) poll(ctx context.Context, client *ethclient.Client) error 
 	})
 	if err != nil {
 		return fmt.Errorf("filter logs: %w", err)
+	}
+
+	if len(logs) > 0 {
+		logger.Info("evm poll: found transfer logs", "chain_id", e.chain.ChainID, "count", len(logs), "from", fromBlock, "to", head)
 	}
 
 	for _, l := range logs {
