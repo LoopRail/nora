@@ -11,6 +11,7 @@ const (
 )
 
 type ChainConfig struct {
+	Name          string             `yaml:"-"`
 	ChainID       int64              `yaml:"chain_id"`
 	RPC           string             `yaml:"rpc"`
 	Confirmations int                `yaml:"confirmations"`

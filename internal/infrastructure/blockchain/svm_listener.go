@@ -45,14 +45,14 @@ func NewSVMListener(chain config.ChainConfig, watched ports.AddressRegistry, pub
 }
 
 func (s *SVMListener) Start(ctx context.Context) error {
-	logger.Info("svm listener starting", "chain_id", s.chain.ChainID)
+	logger.Info("svm listener starting", "event", "listener_init", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "network_type", "svm")
 
 	lb, err := s.store.LoadLastBlock(ctx, s.chain.ChainID)
 	if err != nil {
-		logger.Warn("failed to load last slot", "chain_id", s.chain.ChainID, "error", err)
+		logger.Warn("failed to load last slot", "event", "slot_load_error", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "error", err)
 	} else if lb > 0 {
 		s.lastSlot = lb
-		logger.Info("resuming from slot", "chain_id", s.chain.ChainID, "slot", lb)
+		logger.Info("resuming from slot", "event", "slot_resume", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "slot", lb)
 	}
 
 	client := rpc.New(s.chain.RPC)
@@ -66,7 +66,7 @@ func (s *SVMListener) Start(ctx context.Context) error {
 			return nil
 		case <-ticker.C:
 			if err := s.poll(ctx, client); err != nil {
-				logger.Error("svm poll failed", "chain_id", s.chain.ChainID, "error", err)
+				logger.Error("svm poll failed", "event", "poll_error", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "error", err)
 			}
 		}
 	}
@@ -78,7 +78,7 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) error {
 		return fmt.Errorf("list addresses: %w", err)
 	}
 	if len(addrs) == 0 {
-		logger.Info("svm poll: no watched addresses, waiting", "chain_id", s.chain.ChainID)
+		logger.Debug("svm poll: no watched addresses", "event", "poll_no_addresses", "chain", s.chain.Name, "chain_id", s.chain.ChainID)
 		return nil
 	}
 
@@ -87,17 +87,19 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) error {
 		return fmt.Errorf("usdc mint: %w", err)
 	}
 
+	logger.Info("svm poll: scanning", "event", "poll_scan", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "addresses", len(addrs))
+
 	for _, addrStr := range addrs {
 		owner, err := solana.PublicKeyFromBase58(addrStr)
 		if err != nil {
-			logger.Warn("invalid watched address", "addr", addrStr, "error", err)
+			logger.Warn("invalid watched address", "event", "invalid_address", "chain", s.chain.Name, "addr", addrStr, "error", err)
 			continue
 		}
 
 		ata := getAssociatedTokenAddress(mint, owner)
 
 		if err := s.pollATA(ctx, client, ata, owner); err != nil {
-			logger.Warn("poll ATA failed", "ata", ata.String(), "error", err)
+			logger.Warn("poll ATA failed", "event", "ata_poll_error", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "ata", ata.String(), "error", err)
 		}
 	}
 
@@ -115,7 +117,7 @@ func (s *SVMListener) pollATA(ctx context.Context, client *rpc.Client, ata solan
 		return fmt.Errorf("get signatures: %w", err)
 	}
 
-	logger.Info("svm poll: fetched signatures", "ata", ata.String(), "count", len(sigs))
+	logger.Info("svm poll: fetched signatures", "event", "signatures_fetched", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "ata", ata.String(), "count", len(sigs))
 
 	s.mu.Lock()
 	lastSlot := s.lastSlot
@@ -140,19 +142,26 @@ func (s *SVMListener) pollATA(ctx context.Context, client *rpc.Client, ata solan
 
 		event, err := s.fetchAndParse(ctx, client, sig, owner)
 		if err != nil {
-			logger.Warn("fetch tx failed", "sig", sigStr, "error", err)
+			logger.Warn("fetch tx failed", "event", "fetch_tx_error", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "sig", sigStr, "error", err)
 			continue
 		}
 		if event == nil {
 			continue
 		}
 
+		logger.Info("transfer detected",
+			"event", "transfer_detected",
+			"chain", s.chain.Name, "chain_id", s.chain.ChainID, "network_type", "svm",
+			"direction", string(event.Direction), "tx", event.TxHash, "slot", event.BlockNum,
+			"from", string(event.From), "to", string(event.To), "amount", event.Amount.String(),
+		)
+
 		if err := s.store.SavePending(ctx, s.chain.ChainID, *event); err != nil {
-			logger.Error("failed to save pending event", "chain_id", s.chain.ChainID, "tx", event.TxHash, "error", err)
+			logger.Error("save pending failed", "event", "save_error", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "tx", event.TxHash, "error", err)
 		}
 
 		if err := s.pub.Publish(ctx, *event); err != nil {
-			logger.Error("publish failed", "chain_id", s.chain.ChainID, "error", err)
+			logger.Error("publish failed", "event", "publish_error", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "tx", event.TxHash, "error", err)
 		}
 
 		if sig.Slot > lastSlot {
