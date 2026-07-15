@@ -1,9 +1,0 @@
-solana:
-  chain_id: 1
-  rpc: "https://api.mainnet-beta.solana.com"
-  network_type: svm
-  confirmations: 32
-  tokens:
-    - symbol: USDC
-      address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
-      decimals: 6

@@ -1,9 +1,0 @@
-solana_devnet:
-  chain_id: 800000000
-  rpc: "https://api.devnet.solana.com"
-  network_type: svm
-  confirmations: 32
-  tokens:
-    - symbol: USDC
-      address: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
-      decimals: 6

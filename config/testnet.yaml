@@ -8,3 +8,13 @@ base_sepolia:
       address: "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
       decimals: 6
       permit: eip2612
+
+solana_devnet:
+  chain_id: 800000000
+  rpc: "https://api.devnet.solana.com"
+  network_type: svm
+  confirmations: 32
+  tokens:
+    - symbol: USDC
+      address: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
+      decimals: 6
