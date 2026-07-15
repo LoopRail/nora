@@ -5,7 +5,7 @@ go 1.26.4
 require (
 	github.com/btcsuite/btcd v0.20.1-beta
 	github.com/btcsuite/btcutil v1.0.2
-	github.com/emperorsixpacks/yamlx v1.3.12
+	github.com/emperorsixpacks/yamlx v1.4.0
 	github.com/ethereum/go-ethereum v1.17.4
 	github.com/gagliardetto/solana-go v1.22.0
 	github.com/redis/go-redis/v9 v9.21.0

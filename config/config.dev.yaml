@@ -1,4 +1,4 @@
-!env ./config/.env.dev
+!env? ./config/.env.dev
 env:
   environment: dev
   network: testnet

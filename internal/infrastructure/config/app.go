@@ -40,9 +40,9 @@ type SentryConfig struct {
 }
 
 type GrafanaConfig struct {
-	URL      string `yaml:"url,omitempty"`
-	APIKey   string `yaml:"api_key,omitempty"`
-	Enabled  bool   `yaml:"enabled,omitempty"`
+	URL     string `yaml:"url,omitempty"`
+	APIKey  string `yaml:"api_key,omitempty"`
+	Enabled bool   `yaml:"enabled,omitempty"`
 }
 
 type ServerConfig struct {
@@ -146,7 +146,7 @@ func LoadConfig(path string) (AppConfig, error) {
 	if err != nil {
 		return AppConfig{}, fmt.Errorf("read config: %w", err)
 	}
-	err = yamlx.Unmarshal(out, &config)
+	err = yamlx.Unmarshal(out, &config, yamlx.WithBasePath("config/"))
 	if err != nil {
 		return AppConfig{}, fmt.Errorf("Config file is not valid: %w", err)
 	}

@@ -15,7 +15,7 @@ func Load(path string) (*config.TokensConfig, error) {
 	}
 
 	var cfg config.TokensConfig
-	if err := yamlx.Unmarshal(data, &cfg); err != nil {
+	if err := yamlx.Unmarshal(data, &cfg, yamlx.WithBasePath("config/")); err != nil {
 		return nil, fmt.Errorf("decode config: %w", err)
 	}
 
