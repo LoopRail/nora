@@ -7,9 +7,9 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"time"
 )
 
-// Level mirrors slog.Level for convenience.
 type Level = slog.Level
 
 const (
@@ -19,25 +19,29 @@ const (
 	LevelError Level = slog.LevelError
 )
 
-// Config holds logger configuration.
+const (
+	colorReset  = "\033[0m"
+	colorGray   = "\033[90m"
+	colorCyan   = "\033[36m"
+	colorYellow = "\033[33m"
+	colorRed    = "\033[31m"
+	colorBold   = "\033[1m"
+)
+
 type Config struct {
-	Level     Level       // minimum log level
-	Writers   []io.Writer // outputs; if empty, defaults to os.Stdout
-	AddSource bool        // include source file:line
-	JSON      bool        // json vs text format
+	Level     Level
+	Writers   []io.Writer
+	AddSource bool
+	JSON      bool
 }
 
-// DefaultConfig returns a sensible default configuration.
 func DefaultConfig() Config {
 	return Config{
-		Level:     LevelInfo,
-		Writers:   []io.Writer{os.Stdout},
-		AddSource: false,
-		JSON:      false,
+		Level:   LevelInfo,
+		Writers: []io.Writer{os.Stdout},
 	}
 }
 
-// Logger wraps slog.Logger with a mutex-safe writer list.
 type Logger struct {
 	mu     sync.RWMutex
 	slog   *slog.Logger
@@ -53,7 +57,6 @@ func init() {
 	SetGlobal(New(DefaultConfig()))
 }
 
-// New creates a Logger from a Config.
 func New(cfg Config) *Logger {
 	writers := cfg.Writers
 	if len(writers) == 0 {
@@ -75,7 +78,7 @@ func New(cfg Config) *Logger {
 	if cfg.JSON {
 		handler = slog.NewJSONHandler(w, opts)
 	} else {
-		handler = slog.NewTextHandler(w, opts)
+		handler = newColorHandler(w, opts)
 	}
 
 	return &Logger{
@@ -84,23 +87,84 @@ func New(cfg Config) *Logger {
 	}
 }
 
-// SetGlobal replaces the global logger.
+type colorHandler struct {
+	mu      sync.Mutex
+	w       io.Writer
+	minLevel slog.Level
+}
+
+func newColorHandler(w io.Writer, opts *slog.HandlerOptions) *colorHandler {
+	min := slog.LevelInfo
+	if opts != nil && opts.Level != nil {
+		min = opts.Level.Level()
+	}
+	return &colorHandler{w: w, minLevel: min}
+}
+
+func (h *colorHandler) Enabled(_ context.Context, level slog.Level) bool {
+	return level >= h.minLevel
+}
+
+func (h *colorHandler) Handle(_ context.Context, r slog.Record) error {
+	levelColor := colorCyan
+	switch {
+	case r.Level >= slog.LevelError:
+		levelColor = colorRed + colorBold
+	case r.Level >= slog.LevelWarn:
+		levelColor = colorYellow + colorBold
+	case r.Level < slog.LevelInfo:
+		levelColor = colorGray
+	}
+
+	var b []byte
+	b = append(b, "time="...)
+	b = append(b, r.Time.Format(time.RFC3339Nano)...)
+	b = append(b, " level="...)
+	b = append(b, levelColor...)
+	b = append(b, r.Level.String()...)
+	b = append(b, colorReset...)
+	b = append(b, " msg="...)
+	b = append(b, r.Message...)
+	b = append(b, ' ')
+
+	r.Attrs(func(a slog.Attr) bool {
+		b = append(b, a.Key...)
+		b = append(b, '=')
+		b = append(b, fmt.Sprintf("%v ", a.Value)...)
+		return true
+	})
+
+	b = append(b, '\n')
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, err := h.w.Write(b)
+	return err
+}
+
+func (h *colorHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	out := &colorHandler{w: h.w, minLevel: h.minLevel}
+	for _, a := range attrs {
+		_ = a
+	}
+	return out
+}
+
+func (h *colorHandler) WithGroup(name string) slog.Handler {
+	return &colorHandler{w: h.w, minLevel: h.minLevel}
+}
+
 func SetGlobal(l *Logger) {
 	globalMu.Lock()
 	defer globalMu.Unlock()
 	global = l
 }
 
-// Get returns the global logger instance.
 func Get() *Logger {
 	globalMu.RLock()
 	defer globalMu.RUnlock()
 	return global
 }
-
-// ---------------------------------------------------------------------------
-// Structured helpers (using slog)
-// ---------------------------------------------------------------------------
 
 func (l *Logger) Debug(msg string, args ...any) { l.slog.Debug(msg, args...) }
 func (l *Logger) Info(msg string, args ...any)  { l.slog.Info(msg, args...) }
@@ -120,14 +184,9 @@ func (l *Logger) ErrorContext(ctx context.Context, msg string, args ...any) {
 	l.slog.ErrorContext(ctx, msg, args...)
 }
 
-// With returns a Logger that includes the given attributes in each output.
 func (l *Logger) With(args ...any) *Logger {
 	return &Logger{slog: l.slog.With(args...), config: l.config}
 }
-
-// ---------------------------------------------------------------------------
-// Convenience wrappers on the global logger
-// ---------------------------------------------------------------------------
 
 func Debug(msg string, args ...any) { Get().Debug(msg, args...) }
 func Info(msg string, args ...any)  { Get().Info(msg, args...) }
@@ -141,10 +200,6 @@ func WarnContext(ctx context.Context, msg string, args ...any) { Get().WarnConte
 func ErrorContext(ctx context.Context, msg string, args ...any) {
 	Get().ErrorContext(ctx, msg, args...)
 }
-
-// ---------------------------------------------------------------------------
-// Legacy-style printf helpers (easy drop-in replacement for log.Printf)
-// ---------------------------------------------------------------------------
 
 func (l *Logger) Printf(format string, v ...any) {
 	l.slog.Info(fmt.Sprintf(format, v...))
