@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 
@@ -146,7 +147,8 @@ func LoadConfig(path string) (AppConfig, error) {
 	if err != nil {
 		return AppConfig{}, fmt.Errorf("read config: %w", err)
 	}
-	err = yamlx.Unmarshal(out, &config, yamlx.WithBasePath("config/"))
+	basePath := filepath.Dir(path)
+	err = yamlx.Unmarshal(out, &config, yamlx.WithBasePath(basePath))
 	if err != nil {
 		return AppConfig{}, fmt.Errorf("Config file is not valid: %w", err)
 	}
