@@ -1,0 +1,229 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "title": "All Indexer Logs",
+      "type": "logs",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 0 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"nora-indexer\"}"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none"
+      }
+    },
+    {
+      "title": "Transfers Detected",
+      "type": "logs",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"nora-indexer\"} | json | event=\"transfer_detected\""
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "title": "Transfers Confirmed",
+      "type": "logs",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"nora-indexer\"} | json | event=\"transfer_confirmed\""
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "title": "EVM Chains",
+      "type": "logs",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"nora-indexer\"} | json | network_type=\"evm\""
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "title": "SVM Chains (Solana)",
+      "type": "logs",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"nora-indexer\"} | json | network_type=\"svm\""
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "title": "Errors Only",
+      "type": "logs",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 24 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"nora-indexer\"} | json | level=\"ERROR\""
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "title": "Reorgs Detected",
+      "type": "logs",
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 32 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"nora-indexer\"} | json | event=\"reorg_detected\""
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "title": "Poll Scan Rate (per chain)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 32 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "base",
+          "expr": "sum(count_over_time({job=\"nora-indexer\"} | json | chain=\"base\" | event=\"poll_scan\" [1m]))",
+          "legendFormat": "base"
+        },
+        {
+          "refId": "base_sepolia",
+          "expr": "sum(count_over_time({job=\"nora-indexer\"} | json | chain=\"base_sepolia\" | event=\"poll_scan\" [1m]))",
+          "legendFormat": "base_sepolia"
+        },
+        {
+          "refId": "solana",
+          "expr": "sum(count_over_time({job=\"nora-indexer\"} | json | chain=\"solana\" | event=\"poll_scan\" [1m]))",
+          "legendFormat": "solana"
+        },
+        {
+          "refId": "arbitrum",
+          "expr": "sum(count_over_time({job=\"nora-indexer\"} | json | chain=\"arbitrum\" | event=\"poll_scan\" [1m]))",
+          "legendFormat": "arbitrum"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "title": "Transfer Rate (per chain)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 40 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [
+        {
+          "refId": "base",
+          "expr": "sum(count_over_time({job=\"nora-indexer\"} | json | chain=\"base\" | event=\"transfer_detected\" [5m]))",
+          "legendFormat": "base"
+        },
+        {
+          "refId": "base_sepolia",
+          "expr": "sum(count_over_time({job=\"nora-indexer\"} | json | chain=\"base_sepolia\" | event=\"transfer_detected\" [5m]))",
+          "legendFormat": "base_sepolia"
+        },
+        {
+          "refId": "solana",
+          "expr": "sum(count_over_time({job=\"nora-indexer\"} | json | chain=\"solana\" | event=\"transfer_detected\" [5m]))",
+          "legendFormat": "solana"
+        },
+        {
+          "refId": "arbitrum",
+          "expr": "sum(count_over_time({job=\"nora-indexer\"} | json | chain=\"arbitrum\" | event=\"transfer_detected\" [5m]))",
+          "legendFormat": "arbitrum"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      }
+    }
+  ],
+  "schemaVersion": 39,
+  "tags": ["nora", "indexer"],
+  "templating": { "list": [] },
+  "time": { "from": "now-1h", "to": "now" },
+  "title": "Nora Indexer",
+  "uid": "nora-indexer",
+  "version": 1
+}
