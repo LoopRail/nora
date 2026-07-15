@@ -9,7 +9,7 @@ services:
       POSTGRES_USER: ${DATABASE_USER:-nora}
       POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-nora}
     ports:
-      - "${DATABASE_PORT:-5432}:5432"
+      - "${DATABASE_PORT:-5433}:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
@@ -68,7 +68,7 @@ services:
   # Loki (log aggregation)
   # ---------------------------------------------------------------------------
   loki:
-    image: grafana/loki:3.4.2
+    image: grafana/loki:3.0.0
     command: -config.file=/etc/loki/loki-config.yaml
     ports:
       - "${LOKI_PORT:-3100}:3100"
