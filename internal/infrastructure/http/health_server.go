@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/LoopRail/nora/internal/infrastructure/logger"
+	"github.com/LoopRail/nora/pkg/logger"
 	"github.com/LoopRail/nora/internal/ports"
 )
 

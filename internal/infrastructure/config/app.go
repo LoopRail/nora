@@ -19,6 +19,7 @@ type AppConfig struct {
 	Indexer IndexerConfig `yaml:"indexer,required"`
 	Sentry  SentryConfig  `yaml:"sentry,omitempty"`
 	Grafana GrafanaConfig `yaml:"grafana,omitempty"`
+	Loki    LokiConfig    `yaml:"loki,omitempty"`
 }
 
 type EnvConfig struct {
@@ -43,6 +44,11 @@ type SentryConfig struct {
 type GrafanaConfig struct {
 	URL     string `yaml:"url,omitempty"`
 	APIKey  string `yaml:"api_key,omitempty"`
+	Enabled bool   `yaml:"enabled,omitempty"`
+}
+
+type LokiConfig struct {
+	URL     string `yaml:"url,omitempty"`
 	Enabled bool   `yaml:"enabled,omitempty"`
 }
 

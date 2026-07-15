@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"os"
 	"os/signal"
 	"sync"
@@ -11,12 +12,13 @@ import (
 	"github.com/LoopRail/nora/internal/consts"
 	"github.com/LoopRail/nora/internal/domain"
 	"github.com/LoopRail/nora/internal/infrastructure/config"
-	grafanainfra "github.com/LoopRail/nora/internal/infrastructure/grafana"
 	httpsrv "github.com/LoopRail/nora/internal/infrastructure/http"
-	"github.com/LoopRail/nora/internal/infrastructure/logger"
 	"github.com/LoopRail/nora/internal/infrastructure/persistence"
 	"github.com/LoopRail/nora/internal/infrastructure/pubsub"
-	sentryinfra "github.com/LoopRail/nora/internal/infrastructure/sentry"
+	"github.com/LoopRail/nora/pkg/grafana"
+	"github.com/LoopRail/nora/pkg/logger"
+	"github.com/LoopRail/nora/pkg/loki"
+	"github.com/LoopRail/nora/pkg/sentry"
 	"github.com/LoopRail/nora/internal/ports"
 	"github.com/spf13/cobra"
 )
@@ -34,14 +36,28 @@ func (a *App) runIndexer(_ *cobra.Command, _ []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	flushSentry := sentryinfra.Init(a.Config.Sentry)
+	flushSentry := sentry.Init(a.Config.Sentry)
 	defer flushSentry()
+
+	// Connect Loki writer if configured
+	if a.Config.Loki.Enabled && a.Config.Loki.URL != "" {
+		lokiWriter := loki.NewWriter(a.Config.Loki.URL, "nora-indexer")
+		if lokiWriter != nil {
+			logger.SetGlobal(logger.New(logger.Config{
+				Level:   logger.LevelInfo,
+				Writers: []io.Writer{os.Stdout, lokiWriter},
+				JSON:    true,
+			}))
+			defer lokiWriter.Close()
+			logger.Info("loki writer connected", "url", a.Config.Loki.URL)
+		}
+	}
 
 	logger.Info("config loaded", "chains", len(a.Config.Chain.Chains))
 
 	// Push Grafana dashboard (auto-generated from chain config)
 	if a.Config.Grafana.Enabled {
-		gf := grafanainfra.NewClient(a.Config.Grafana)
+		gf := grafana.NewClient(a.Config.Grafana)
 		if err := gf.PushDashboard(a.Config.Chain.Chains); err != nil {
 			logger.Warn("grafana dashboard push failed (non-fatal)", "error", err)
 		}
@@ -129,7 +145,7 @@ func startChainIndexer(wg *sync.WaitGroup, ctx context.Context, name string, cha
 	ci, err := application.NewChainIndexer(ctx, name, chain, registry, pub, store)
 	if err != nil {
 		logger.Error("failed to create indexer", "chain", name, "error", err)
-		sentryinfra.CaptureTransferError(name, chain.ChainID, err)
+		sentry.CaptureTransferError(name, chain.ChainID, err)
 		return
 	}
 

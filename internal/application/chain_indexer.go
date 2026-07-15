@@ -7,7 +7,7 @@ import (
 	"github.com/LoopRail/nora/internal/domain"
 	"github.com/LoopRail/nora/internal/infrastructure/blockchain"
 	"github.com/LoopRail/nora/internal/infrastructure/config"
-	"github.com/LoopRail/nora/internal/infrastructure/logger"
+	"github.com/LoopRail/nora/pkg/logger"
 	"github.com/LoopRail/nora/internal/ports"
 )
 

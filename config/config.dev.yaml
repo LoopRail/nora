@@ -29,3 +29,6 @@ grafana:
   enabled: ${GRAFANA_API_ENABLED:-true}
   url: ${GRAFANA_URL:-http://grafana:3000}
   api_key: ${GRAFANA_API_KEY:-}
+loki:
+  enabled: ${LOKI_ENABLED:-true}
+  url: ${LOKI_URL:-http://loki:3100}

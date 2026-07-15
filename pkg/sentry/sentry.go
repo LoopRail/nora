@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/LoopRail/nora/internal/infrastructure/config"
-	"github.com/LoopRail/nora/internal/infrastructure/logger"
+	"github.com/LoopRail/nora/pkg/logger"
 	sentrysdk "github.com/getsentry/sentry-go"
 )
 
