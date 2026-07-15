@@ -64,7 +64,7 @@ func (c *Client) PushDashboard(chains map[string]config.ChainConfig) error {
 func buildDashboard(chains map[string]config.ChainConfig) map[string]any {
 	type chainInfo struct {
 		Name string
-		Type string // "evm" or "svm"
+		Type string
 	}
 	var ordered []chainInfo
 	for name, ch := range chains {
@@ -76,136 +76,81 @@ func buildDashboard(chains map[string]config.ChainConfig) map[string]any {
 	y := 0
 
 	// Row 1: All logs (full width)
-	panels = append(panels, map[string]any{
-		"title":   "All Indexer Logs",
-		"type":    "logs",
-		"gridPos": map[string]any{"h": 8, "w": 24, "x": 0, "y": y},
-		"datasource": map[string]any{"type": "loki", "uid": "loki"},
-		"targets": []map[string]any{{"refId": "A", "expr": "{job=\"nora-indexer\"}"}},
-		"options": map[string]any{
-			"showTime": true, "showLabels": true, "wrapLogMessage": true,
-			"enableLogDetails": true, "sortOrder": "Descending", "dedupStrategy": "none",
-		},
-	})
+	panels = append(panels, logPanel("All Indexer Logs", `{job="nora-indexer"}`, 0, y, 24, 8))
 	y += 8
 
-	// Row 2: Per-chain transfer detected + confirmed (2 panels per chain, side by side)
-	for i, ch := range ordered {
-		col := (i % 2) * 12
-		if i%2 == 0 && i > 0 {
-			y += 8
-		}
-		panels = append(panels, map[string]any{
-			"title":   fmt.Sprintf("%s - Transfers Detected", ch.Name),
-			"type":    "logs",
-			"gridPos": map[string]any{"h": 6, "w": 12, "x": col, "y": y},
-			"datasource": map[string]any{"type": "loki", "uid": "loki"},
-			"targets": []map[string]any{{
-				"refId": "A",
-				"expr":  fmt.Sprintf("{job=\"nora-indexer\"} | json | chain=\"%s\" | event=\"transfer_detected\"", ch.Name),
-			}},
-			"options": map[string]any{
-				"showTime": true, "showLabels": true, "wrapLogMessage": true,
-				"enableLogDetails": true, "sortOrder": "Descending",
-			},
-		})
-		panels = append(panels, map[string]any{
-			"title":   fmt.Sprintf("%s - Transfers Confirmed", ch.Name),
-			"type":    "logs",
-			"gridPos": map[string]any{"h": 6, "w": 12, "x": col, "y": y + 6},
-			"datasource": map[string]any{"type": "loki", "uid": "loki"},
-			"targets": []map[string]any{{
-				"refId": "A",
-				"expr":  fmt.Sprintf("{job=\"nora-indexer\"} | json | chain=\"%s\" | event=\"transfer_confirmed\"", ch.Name),
-			}},
-			"options": map[string]any{
-				"showTime": true, "showLabels": true, "wrapLogMessage": true,
-				"enableLogDetails": true, "sortOrder": "Descending",
-			},
-		})
-	}
-	if len(ordered)%2 != 0 {
-		y += 14
-	} else if len(ordered) > 0 {
+	// Per-chain sections
+	for _, ch := range ordered {
+		// Chain header row: All logs + Errors side by side
+		panels = append(panels, logPanel(
+			fmt.Sprintf("%s — All Logs (%s)", ch.Name, strings.ToUpper(ch.Type)),
+			fmt.Sprintf(`{job="nora-indexer"} | json | chain="%s"`, ch.Name),
+			0, y, 16, 8,
+		))
+		panels = append(panels, logPanel(
+			fmt.Sprintf("%s — Errors", ch.Name),
+			fmt.Sprintf(`{job="nora-indexer"} | json | chain="%s" | level="ERROR"`, ch.Name),
+			16, y, 8, 8,
+		))
 		y += 8
+
+		// Transfers detected + confirmed
+		panels = append(panels, logPanel(
+			fmt.Sprintf("%s — Transfers Detected", ch.Name),
+			fmt.Sprintf(`{job="nora-indexer"} | json | chain="%s" | event="transfer_detected"`, ch.Name),
+			0, y, 12, 6,
+		))
+		panels = append(panels, logPanel(
+			fmt.Sprintf("%s — Transfers Confirmed", ch.Name),
+			fmt.Sprintf(`{job="nora-indexer"} | json | chain="%s" | event="transfer_confirmed"`, ch.Name),
+			12, y, 12, 6,
+		))
+		y += 6
 	}
 
-	// Row 3: Errors (full width)
-	panels = append(panels, map[string]any{
-		"title":   "Errors",
-		"type":    "logs",
-		"gridPos": map[string]any{"h": 6, "w": 24, "x": 0, "y": y},
-		"datasource": map[string]any{"type": "loki", "uid": "loki"},
-		"targets": []map[string]any{{
-			"refId": "A",
-			"expr":  "{job=\"nora-indexer\"} | json | level=\"ERROR\"",
-		}},
-		"options": map[string]any{
-			"showTime": true, "showLabels": true, "wrapLogMessage": true,
-			"enableLogDetails": true, "sortOrder": "Descending",
-		},
-	})
+	// Row: Errors (full width) + Reorgs
+	panels = append(panels, logPanel("Errors (All Chains)", `{job="nora-indexer"} | json | level="ERROR"`, 0, y, 12, 6))
+	panels = append(panels, logPanel("Reorgs Detected", `{job="nora-indexer"} | json | event="reorg_detected"`, 12, y, 12, 6))
 	y += 6
 
-	// Row 4: Reorgs (half) + poll scan rate per chain (half)
-	panels = append(panels, map[string]any{
-		"title":   "Reorgs Detected",
-		"type":    "logs",
-		"gridPos": map[string]any{"h": 6, "w": 12, "x": 0, "y": y},
-		"datasource": map[string]any{"type": "loki", "uid": "loki"},
-		"targets": []map[string]any{{
-			"refId": "A",
-			"expr":  "{job=\"nora-indexer\"} | json | event=\"reorg_detected\"",
-		}},
-		"options": map[string]any{
-			"showTime": true, "showLabels": true, "wrapLogMessage": true,
-			"enableLogDetails": true, "sortOrder": "Descending",
-		},
-	})
-
-	// Poll scan rate timeseries (one target per chain)
+	// Timeseries: Poll scan rate per chain
 	var scanTargets []map[string]any
 	for _, ch := range ordered {
 		scanTargets = append(scanTargets, map[string]any{
 			"refId":        ch.Name,
-			"expr":         fmt.Sprintf("sum(count_over_time({job=\"nora-indexer\"} | json | chain=\"%s\" | event=\"poll_scan\" [1m]))", ch.Name),
+			"expr":         fmt.Sprintf(`sum(count_over_time({job="nora-indexer"} | json | chain="%s" | event="poll_scan" [1m]))`, ch.Name),
 			"legendFormat": ch.Name,
 		})
 	}
 	panels = append(panels, map[string]any{
 		"title":   "Poll Scan Rate (per chain)",
 		"type":    "timeseries",
-		"gridPos": map[string]any{"h": 6, "w": 12, "x": 12, "y": y},
+		"gridPos": map[string]any{"h": 6, "w": 12, "x": 0, "y": y},
 		"datasource": map[string]any{"type": "loki", "uid": "loki"},
 		"targets":    scanTargets,
 		"fieldConfig": map[string]any{
-			"defaults": map[string]any{
-				"custom": map[string]any{"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10},
-			},
+			"defaults":  map[string]any{"custom": map[string]any{"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10}},
 			"overrides": []any{},
 		},
 	})
-	y += 6
 
-	// Row 5: Transfer rate timeseries (per chain)
+	// Timeseries: Transfer rate per chain
 	var transferTargets []map[string]any
 	for _, ch := range ordered {
 		transferTargets = append(transferTargets, map[string]any{
 			"refId":        ch.Name,
-			"expr":         fmt.Sprintf("sum(count_over_time({job=\"nora-indexer\"} | json | chain=\"%s\" | event=\"transfer_detected\" [5m]))", ch.Name),
+			"expr":         fmt.Sprintf(`sum(count_over_time({job="nora-indexer"} | json | chain="%s" | event="transfer_detected" [5m]))`, ch.Name),
 			"legendFormat": ch.Name,
 		})
 	}
 	panels = append(panels, map[string]any{
-		"title":   "Transfer Rate (per chain, 5m window)",
+		"title":   "Transfer Rate (per chain)",
 		"type":    "timeseries",
-		"gridPos": map[string]any{"h": 8, "w": 24, "x": 0, "y": y},
+		"gridPos": map[string]any{"h": 6, "w": 12, "x": 12, "y": y},
 		"datasource": map[string]any{"type": "loki", "uid": "loki"},
 		"targets":    transferTargets,
 		"fieldConfig": map[string]any{
-			"defaults": map[string]any{
-				"custom": map[string]any{"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10},
-			},
+			"defaults":  map[string]any{"custom": map[string]any{"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10}},
 			"overrides": []any{},
 		},
 	})
@@ -218,11 +163,26 @@ func buildDashboard(chains map[string]config.ChainConfig) map[string]any {
 			"schemaVersion":   39,
 			"editable":        true,
 			"graphTooltip":    1,
+			"refresh":         "5s",
 			"panels":          panels,
 			"time":            map[string]any{"from": "now-1h", "to": "now"},
 			"templating":      map[string]any{"list": []any{}},
 			"annotations":     map[string]any{"list": []any{}},
 		},
 		"overwrite": true,
+	}
+}
+
+func logPanel(title, expr string, x, y, w, h int) map[string]any {
+	return map[string]any{
+		"title":   title,
+		"type":    "logs",
+		"gridPos": map[string]any{"h": h, "w": w, "x": x, "y": y},
+		"datasource": map[string]any{"type": "loki", "uid": "loki"},
+		"targets": []map[string]any{{"refId": "A", "expr": expr}},
+		"options": map[string]any{
+			"showTime": true, "showLabels": true, "wrapLogMessage": true,
+			"enableLogDetails": true, "sortOrder": "Descending", "dedupStrategy": "none",
+		},
 	}
 }
