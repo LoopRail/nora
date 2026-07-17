@@ -16,4 +16,4 @@ RUN chmod 644 .air.toml
 
 EXPOSE 9090
 
-CMD ["air"]
+CMD ["sh", "-c", "chmod 644 /app/.air.toml && air"]
