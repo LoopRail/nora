@@ -154,6 +154,8 @@ func (e *EVMListener) pollWithRetry(ctx context.Context, client *ethclient.Clien
 	return fmt.Errorf("poll exhausted %d retries: %w", maxRetries, lastErr)
 }
 
+const evmMaxBlockRange uint64 = 2000
+
 func (e *EVMListener) poll(ctx context.Context, client *ethclient.Client) error {
 	e.mu.Lock()
 	fromBlock := e.lastBlock
@@ -164,7 +166,7 @@ func (e *EVMListener) poll(ctx context.Context, client *ethclient.Client) error 
 		return fmt.Errorf("block number: %w", err)
 	}
 	if fromBlock == 0 {
-		fromBlock = head // first run — start from now
+		fromBlock = head
 		e.mu.Lock()
 		e.lastBlock = head
 		e.mu.Unlock()
@@ -179,24 +181,38 @@ func (e *EVMListener) poll(ctx context.Context, client *ethclient.Client) error 
 		return nil
 	}
 
-	logger.Info("evm poll: scanning", "event", "poll_scan", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "from", fromBlock, "to", head, "blocks", head-fromBlock)
+	totalBlocks := head - fromBlock
+	logger.Info("evm poll: scanning", "event", "poll_scan", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "from", fromBlock, "to", head, "blocks", totalBlocks)
 
-	logs, err := client.FilterLogs(ctx, ethereum.FilterQuery{
-		FromBlock: new(big.Int).SetUint64(fromBlock),
-		ToBlock:   new(big.Int).SetUint64(head),
-		Addresses: e.tokenAddresses(),
-		Topics:    [][]common.Hash{{transferTopic}},
-	})
-	if err != nil {
-		return fmt.Errorf("filter logs: %w", err)
-	}
+	for start := fromBlock; start <= head; start += evmMaxBlockRange + 1 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
 
-	if len(logs) > 0 {
-		logger.Info("evm poll: found transfers", "event", "transfers_found", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "count", len(logs), "from", fromBlock, "to", head)
-	}
+		end := start + evmMaxBlockRange
+		if end > head {
+			end = head
+		}
 
-	for _, l := range logs {
-		e.handleLog(ctx, l)
+		logs, err := client.FilterLogs(ctx, ethereum.FilterQuery{
+			FromBlock: new(big.Int).SetUint64(start),
+			ToBlock:   new(big.Int).SetUint64(end),
+			Addresses: e.tokenAddresses(),
+			Topics:    [][]common.Hash{{transferTopic}},
+		})
+		if err != nil {
+			return fmt.Errorf("filter logs %d-%d: %w", start, end, err)
+		}
+
+		if len(logs) > 0 {
+			logger.Info("evm poll: found transfers", "event", "transfers_found", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "count", len(logs), "from", start, "to", end)
+		}
+
+		for _, l := range logs {
+			e.handleLog(ctx, l)
+		}
 	}
 
 	e.mu.Lock()
