@@ -1,9 +1,9 @@
 root = "."
-tmp_dir = "tmp"
+tmp_dir = "/tmp/air"
 
 [build]
-  bin = "./tmp/nora indexer --config /app/config/config.dev.yaml"
-  cmd = "go build -o ./tmp/nora ./cmd/nora"
+  entrypoint = "/tmp/air/nora indexer --config /app/config/config.dev.yaml"
+  cmd = "go build -o /tmp/air/nora ./cmd/nora"
   delay = 1000
   exclude_dir = ["tmp", "vendor", ".git", "bin"]
   exclude_regex = ["_test\\.go$"]
