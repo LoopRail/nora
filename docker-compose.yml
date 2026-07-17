@@ -72,7 +72,7 @@ services:
       context: .
       dockerfile: docker/Dockerfile.dev
     ports:
-      - "${INDEXER_HEALTH_ADDR:-9090}:9090"
+      - "${INDEXER_DEV_PORT:-9091}:9090"
     environment:
       REDIS_PORT: "6379"
       REDIS_HOST: redis
