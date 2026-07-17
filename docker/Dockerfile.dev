@@ -12,6 +12,8 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 COPY . .
 
+RUN chmod 644 .air.toml
+
 EXPOSE 9090
 
 CMD ["air"]
