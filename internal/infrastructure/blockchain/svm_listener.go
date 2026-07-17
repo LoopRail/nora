@@ -57,7 +57,10 @@ func (s *SVMListener) Start(ctx context.Context) error {
 
 	client := rpc.New(s.chain.RPC)
 
-	ticker := time.NewTicker(svmPollInterval)
+	idleInterval := 30 * time.Second
+	activeInterval := svmPollInterval
+	interval := idleInterval
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
@@ -65,29 +68,40 @@ func (s *SVMListener) Start(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if err := s.poll(ctx, client); err != nil {
+			hasAddrs, err := s.poll(ctx, client)
+			if err != nil {
 				logger.Error("svm poll failed", "event", "poll_error", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "error", err)
+			}
+			newInterval := idleInterval
+			if hasAddrs {
+				newInterval = activeInterval
+			}
+			if newInterval != interval {
+				interval = newInterval
+				ticker.Reset(interval)
 			}
 		}
 	}
 }
 
-func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) error {
+func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) (bool, error) {
 	addrs, err := s.watched.ListAddresses(ctx, s.chain.ChainID)
 	if err != nil {
-		return fmt.Errorf("list addresses: %w", err)
+		return false, fmt.Errorf("list addresses: %w", err)
 	}
 	if len(addrs) == 0 {
-		logger.Info("svm poll: no watched addresses", "event", "poll_no_addresses", "chain", s.chain.Name, "chain_id", s.chain.ChainID)
-		return nil
+		return false, nil
 	}
 
 	mint, err := s.usdcMint()
 	if err != nil {
-		return fmt.Errorf("usdc mint: %w", err)
+		return false, fmt.Errorf("usdc mint: %w", err)
 	}
 
 	logger.Info("svm poll: scanning", "event", "poll_scan", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "addresses", len(addrs), "last_slot", s.lastSlot)
+
+	var totalSigs int
+	var totalDetected int
 
 	for _, addrStr := range addrs {
 		owner, err := solana.PublicKeyFromBase58(addrStr)
@@ -98,15 +112,21 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) error {
 
 		ata := getAssociatedTokenAddress(mint, owner)
 
-		if err := s.pollATA(ctx, client, ata, owner); err != nil {
+		sigs, detected, err := s.pollATA(ctx, client, ata, owner)
+		if err != nil {
 			logger.Warn("poll ATA failed", "event", "ata_poll_error", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "ata", ata.String(), "error", err)
+			continue
 		}
+		totalSigs += sigs
+		totalDetected += detected
 	}
 
-	return nil
+	logger.Info("svm poll: summary", "event", "poll_summary", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "signatures", totalSigs, "detected", totalDetected)
+
+	return true, nil
 }
 
-func (s *SVMListener) pollATA(ctx context.Context, client *rpc.Client, ata solana.PublicKey, owner solana.PublicKey) error {
+func (s *SVMListener) pollATA(ctx context.Context, client *rpc.Client, ata solana.PublicKey, owner solana.PublicKey) (int, int, error) {
 	limit := 20
 
 	sigs, err := client.GetSignaturesForAddressWithOpts(ctx, ata, &rpc.GetSignaturesForAddressOpts{
@@ -114,15 +134,14 @@ func (s *SVMListener) pollATA(ctx context.Context, client *rpc.Client, ata solan
 		Limit:      &limit,
 	})
 	if err != nil {
-		return fmt.Errorf("get signatures: %w", err)
+		return 0, 0, fmt.Errorf("get signatures: %w", err)
 	}
-
-	logger.Info("svm poll: fetched signatures", "event", "signatures_fetched", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "ata", ata.String(), "count", len(sigs))
 
 	s.mu.Lock()
 	lastSlot := s.lastSlot
 	s.mu.Unlock()
 
+	var detected int
 	for i := len(sigs) - 1; i >= 0; i-- {
 		sig := sigs[i]
 
@@ -148,6 +167,8 @@ func (s *SVMListener) pollATA(ctx context.Context, client *rpc.Client, ata solan
 		if event == nil {
 			continue
 		}
+
+		detected++
 
 		logger.Info("transfer detected",
 			"event", "transfer_detected",
@@ -179,7 +200,7 @@ func (s *SVMListener) pollATA(ctx context.Context, client *rpc.Client, ata solan
 		}
 	}
 
-	return nil
+	return len(sigs), detected, nil
 }
 
 func (s *SVMListener) fetchAndParse(ctx context.Context, client *rpc.Client, sig *rpc.TransactionSignature, owner solana.PublicKey) (*domain.TransferEvent, error) {
