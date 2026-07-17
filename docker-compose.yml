@@ -66,6 +66,34 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  indexer-dev:
+    profiles: ["dev"]
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    ports:
+      - "${INDEXER_HEALTH_ADDR:-9090}:9090"
+    environment:
+      REDIS_PORT: "6379"
+      REDIS_HOST: redis
+      DATABASE_PORT: "5432"
+      DATABASE_HOST: postgres
+      DATABASE_NAME: ${DATABASE_NAME:-nora}
+      DATABASE_USER: ${DATABASE_USER:-nora}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-nora}
+      INDEXER_LOG_JSON: "true"
+      INDEXER_LOG_LEVEL: "debug"
+    volumes:
+      - .:/app
+      - go_mod_cache:/go/pkg/mod
+      - go_build_cache:/root/.cache/go-build
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
   # ---------------------------------------------------------------------------
   # Loki (log aggregation)
   # ---------------------------------------------------------------------------
@@ -104,3 +132,5 @@ volumes:
   redis_data:
   loki_data:
   grafana_data:
+  go_mod_cache:
+  go_build_cache:

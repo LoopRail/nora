@@ -35,3 +35,4 @@ Thumbs.db
 .env.local
 bin/
 dump.rdb
+tmp/
