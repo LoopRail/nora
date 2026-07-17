@@ -12,8 +12,8 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 COPY . .
 
-RUN chmod 644 .air.toml
+RUN mkdir -p /etc/nora && cp .air.toml /etc/nora/.air.toml
 
 EXPOSE 9090
 
-CMD ["sh", "-c", "chmod 644 /app/.air.toml && air"]
+CMD ["air", "-c", "/etc/nora/.air.toml"]
