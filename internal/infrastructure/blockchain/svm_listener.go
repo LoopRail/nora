@@ -85,6 +85,22 @@ func (s *SVMListener) Start(ctx context.Context) error {
 }
 
 func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) (bool, error) {
+	mint, err := s.usdcMint()
+	if err != nil {
+		return false, fmt.Errorf("usdc mint: %w", err)
+	}
+
+	limit := 50
+	allSigs, err := client.GetSignaturesForAddressWithOpts(ctx, mint, &rpc.GetSignaturesForAddressOpts{
+		Commitment: rpc.CommitmentConfirmed,
+		Limit:      &limit,
+	})
+	if err != nil {
+		return false, fmt.Errorf("get mint signatures: %w", err)
+	}
+
+	logger.Info("svm poll: found transfers on-chain", "event", "transfers_found", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "count", len(allSigs), "mint", mint.String())
+
 	addrs, err := s.watched.ListAddresses(ctx, s.chain.ChainID)
 	if err != nil {
 		return false, fmt.Errorf("list addresses: %w", err)
@@ -93,12 +109,7 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) (bool, error
 		return false, nil
 	}
 
-	mint, err := s.usdcMint()
-	if err != nil {
-		return false, fmt.Errorf("usdc mint: %w", err)
-	}
-
-	logger.Info("svm poll: scanning", "event", "poll_scan", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "addresses", len(addrs), "last_slot", s.lastSlot)
+	logger.Info("svm poll: scanning watched addresses", "event", "poll_scan", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "addresses", len(addrs), "last_slot", s.lastSlot)
 
 	var totalSigs int
 	var totalDetected int
