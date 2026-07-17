@@ -78,7 +78,7 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) error {
 		return fmt.Errorf("list addresses: %w", err)
 	}
 	if len(addrs) == 0 {
-		logger.Debug("svm poll: no watched addresses", "event", "poll_no_addresses", "chain", s.chain.Name, "chain_id", s.chain.ChainID)
+		logger.Info("svm poll: no watched addresses", "event", "poll_no_addresses", "chain", s.chain.Name, "chain_id", s.chain.ChainID)
 		return nil
 	}
 
@@ -87,7 +87,7 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) error {
 		return fmt.Errorf("usdc mint: %w", err)
 	}
 
-	logger.Info("svm poll: scanning", "event", "poll_scan", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "addresses", len(addrs))
+	logger.Info("svm poll: scanning", "event", "poll_scan", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "addresses", len(addrs), "last_slot", s.lastSlot)
 
 	for _, addrStr := range addrs {
 		owner, err := solana.PublicKeyFromBase58(addrStr)
