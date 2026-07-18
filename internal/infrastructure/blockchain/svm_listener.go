@@ -107,12 +107,14 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) (bool, error
 	logger.Info("svm poll: found transfers on-chain", "event", "transfers_found", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "count", len(allSigs), "mint", mint.String())
 
 	// Track latest slot from mint signatures regardless of watched addresses
+	var headSlot uint64
 	if len(allSigs) > 0 {
-		if latestSlot := allSigs[0].Slot; latestSlot > s.lastSlot {
+		headSlot = allSigs[0].Slot
+		if headSlot > s.lastSlot {
 			s.mu.Lock()
-			s.lastSlot = latestSlot
+			s.lastSlot = headSlot
 			s.mu.Unlock()
-			if err := s.store.SaveLastBlock(ctx, s.chain.ChainID, latestSlot); err != nil {
+			if err := s.store.SaveLastBlock(ctx, s.chain.ChainID, headSlot); err != nil {
 				logger.Warn("failed to save last slot", "chain_id", s.chain.ChainID, "error", err)
 			}
 		}
@@ -124,7 +126,7 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) (bool, error
 	}
 	if len(addrs) == 0 {
 		if s.status != nil {
-			s.status.SetRunning(s.chain.ChainID)
+			s.status.SetScanning(s.chain.ChainID, headSlot, s.lastSlot)
 		}
 		return false, nil
 	}
@@ -155,7 +157,7 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) (bool, error
 	logger.Info("svm poll: summary", "event", "poll_summary", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "signatures", totalSigs, "detected", totalDetected)
 
 	if s.status != nil {
-		s.status.SetScanning(s.chain.ChainID, s.lastSlot)
+		s.status.SetScanning(s.chain.ChainID, headSlot, s.lastSlot)
 	}
 
 	return true, nil

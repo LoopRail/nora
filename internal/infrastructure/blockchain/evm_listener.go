@@ -179,10 +179,16 @@ func (e *EVMListener) poll(ctx context.Context, client *ethclient.Client) error 
 		if err := e.store.SaveLastBlock(ctx, e.chain.ChainID, head); err != nil {
 			logger.Warn("evm poll: save block failed", "event", "poll_error", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "error", err)
 		}
+		if e.status != nil {
+			e.status.SetScanning(e.chain.ChainID, head, head)
+		}
 		return nil
 	}
 	if fromBlock >= head {
 		logger.Debug("evm poll: no new blocks", "event", "poll_no_new_blocks", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "head", head)
+		if e.status != nil {
+			e.status.SetScanning(e.chain.ChainID, head, fromBlock)
+		}
 		return nil
 	}
 
@@ -229,7 +235,7 @@ func (e *EVMListener) poll(ctx context.Context, client *ethclient.Client) error 
 	}
 
 	if e.status != nil {
-		e.status.SetScanning(e.chain.ChainID, head)
+		e.status.SetScanning(e.chain.ChainID, head, head)
 	}
 
 	return nil
