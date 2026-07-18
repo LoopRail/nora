@@ -2,8 +2,11 @@ package http
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"fmt"
+	"html/template"
+	"io/fs"
 	"net/http"
 	"time"
 
@@ -11,21 +14,28 @@ import (
 	"github.com/LoopRail/nora/internal/ports"
 )
 
-// HealthServer exposes HTTP endpoints for health and metrics.
+//go:embed public
+var publicFS embed.FS
+
 type HealthServer struct {
-	addr  string
-	store ports.BlockStore
+	addr   string
+	store  ports.BlockStore
+	status *StatusRegistry
+	tmpl   *template.Template
 }
 
-func NewHealthServer(addr string, store ports.BlockStore) *HealthServer {
-	return &HealthServer{addr: addr, store: store}
+func NewHealthServer(addr string, store ports.BlockStore, status *StatusRegistry) *HealthServer {
+	tmplDir, _ := fs.Sub(publicFS, "public/partials")
+	tmpl := template.Must(template.ParseFS(tmplDir, "*.html"))
+	return &HealthServer{addr: addr, store: store, status: status, tmpl: tmpl}
 }
 
-// Start blocks until ctx is cancelled.
 func (h *HealthServer) Start(ctx context.Context) error {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/", h.handleDashboard)
 	mux.HandleFunc("/health", h.handleHealth)
-	mux.HandleFunc("/metrics", h.handleMetrics)
+	mux.HandleFunc("/api/status", h.handleAPIStatus)
+	mux.HandleFunc("/api/chains", h.handleChainsHTML)
 
 	srv := &http.Server{
 		Addr:    h.addr,
@@ -47,21 +57,36 @@ func (h *HealthServer) Start(ctx context.Context) error {
 }
 
 func (h *HealthServer) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	resp := map[string]string{"status": "ok"}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
+	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 }
 
-func (h *HealthServer) handleMetrics(w http.ResponseWriter, r *http.Request) {
-	blocks, pendingSets, err := h.store.Stats(r.Context())
-	if err != nil {
-		http.Error(w, `{"error":"stats unavailable"}`, http.StatusInternalServerError)
+func (h *HealthServer) handleAPIStatus(w http.ResponseWriter, _ *http.Request) {
+	chains := h.status.All()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(chains)
+}
+
+func (h *HealthServer) handleChainsHTML(w http.ResponseWriter, _ *http.Request) {
+	chains := h.status.All()
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if len(chains) == 0 {
+		fmt.Fprint(w, `<div class="empty">no chains configured</div>`)
 		return
 	}
-	resp := map[string]any{
-		"chains_tracked": blocks,
-		"pending_chains": pendingSets,
+	_ = h.tmpl.ExecuteTemplate(w, "chains.html", chains)
+}
+
+func (h *HealthServer) handleDashboard(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
+	data, err := publicFS.ReadFile("public/index.html")
+	if err != nil {
+		http.Error(w, "dashboard not found", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(data)
 }

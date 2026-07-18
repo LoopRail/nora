@@ -1,0 +1,16 @@
+{{range .}}<div class="card">
+  <div class="chain-name">{{.Name}}</div>
+  <div class="chain-meta">
+    <span>{{.NetworkType}}</span>
+    <span>chain {{.ChainID}}</span>
+  </div>
+  <div class="row">
+    <span class="label">Status</span>
+    <span class="state state-{{.State}}">{{.State}}</span>
+  </div>
+  <div class="row">
+    <span class="label">Last Block</span>
+    <span class="value block-num">{{if gt .LastBlock 0}}{{.LastBlock}}{{else}}—{{end}}</span>
+  </div>
+  {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
+</div>{{end}}

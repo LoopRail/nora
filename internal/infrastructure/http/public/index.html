@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nora Indexer</title>
+<script src="https://unpkg.com/htmx.org@2.0.4"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'SF Mono', 'Fira Code', monospace; background: #0a0a0a; color: #e0e0e0; padding: 2rem; }
+  .header { margin-bottom: 2rem; }
+  .header h1 { font-size: 1.5rem; color: #fff; font-weight: 600; }
+  .header .sub { color: #666; font-size: 0.85rem; margin-top: 0.25rem; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 1rem; }
+  .card { background: #111; border: 1px solid #222; border-radius: 8px; padding: 1.25rem; }
+  .card .chain-name { font-size: 1.1rem; font-weight: 600; color: #fff; }
+  .card .chain-meta { color: #666; font-size: 0.8rem; margin-top: 0.25rem; }
+  .card .chain-meta span { margin-right: 1rem; }
+  .row { display: flex; justify-content: space-between; align-items: center; margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid #1a1a1a; }
+  .label { color: #888; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; }
+  .value { font-size: 0.95rem; font-weight: 500; }
+  .state { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; }
+  .state-running { background: #0a2e1a; color: #34d399; }
+  .state-scanning { background: #1a2a0a; color: #a3e635; }
+  .state-starting { background: #1a1a2e; color: #60a5fa; }
+  .state-error { background: #2e0a0a; color: #f87171; }
+  .state-stopped { background: #1a1a1a; color: #666; }
+  .block-num { font-variant-numeric: tabular-nums; }
+  .error { color: #f87171; font-size: 0.8rem; margin-top: 0.5rem; }
+  .empty { color: #444; text-align: center; padding: 3rem; font-size: 0.9rem; }
+  @media (max-width: 600px) { body { padding: 1rem; } .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+  <div class="header">
+    <h1>nora indexer</h1>
+    <div class="sub">multi-chain deposit monitor</div>
+  </div>
+  <div id="chains" class="grid"
+       hx-get="/api/chains"
+       hx-trigger="load, every 3s"
+       hx-swap="innerHTML">
+    <div class="empty">loading...</div>
+  </div>
+</body>
+</html>
