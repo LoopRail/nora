@@ -181,9 +181,6 @@ func (e *EVMListener) poll(ctx context.Context, client *ethclient.Client) error 
 		e.lastBlock = head
 		e.mu.Unlock()
 		logger.Info("evm poll: initialized", "event", "poll_init", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "network_type", "evm", "block", head)
-		if err := e.store.SaveLastBlock(ctx, e.chain.ChainID, head); err != nil {
-			logger.Warn("evm poll: save block failed", "event", "poll_error", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "error", err)
-		}
 		if e.status != nil {
 			e.status.SetScanning(e.chain.ChainID, head, head)
 		}
@@ -200,6 +197,7 @@ func (e *EVMListener) poll(ctx context.Context, client *ethclient.Client) error 
 	totalBlocks := head - fromBlock
 	logger.Info("evm poll: scanning", "event", "poll_scan", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "from", fromBlock, "to", head, "blocks", totalBlocks)
 
+	var lastProcessed uint64
 	for start := fromBlock; start <= head; start += evmMaxBlockRange + 1 {
 		select {
 		case <-ctx.Done():
@@ -229,18 +227,22 @@ func (e *EVMListener) poll(ctx context.Context, client *ethclient.Client) error 
 		for _, l := range logs {
 			e.handleLog(ctx, l)
 		}
+
+		lastProcessed = end
 	}
 
-	e.mu.Lock()
-	e.lastBlock = head
-	e.mu.Unlock()
+	if lastProcessed > e.lastBlock {
+		e.mu.Lock()
+		e.lastBlock = lastProcessed
+		e.mu.Unlock()
 
-	if err := e.store.SaveLastBlock(ctx, e.chain.ChainID, head); err != nil {
-		logger.Warn("evm poll: save block failed", "event", "poll_error", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "error", err)
+		if err := e.store.SaveLastBlock(ctx, e.chain.ChainID, lastProcessed); err != nil {
+			logger.Warn("evm poll: save block failed", "event", "poll_error", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "error", err)
+		}
 	}
 
 	if e.status != nil {
-		e.status.SetScanning(e.chain.ChainID, head, head)
+		e.status.SetScanning(e.chain.ChainID, head, e.lastBlock)
 	}
 
 	return nil
