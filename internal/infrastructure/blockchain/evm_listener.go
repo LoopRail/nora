@@ -114,6 +114,11 @@ func (e *EVMListener) startPoller(ctx context.Context) error {
 	}
 	defer client.Close()
 
+	// Report head block immediately so the dashboard shows chain state
+	if head, err := client.BlockNumber(ctx); err == nil && e.status != nil {
+		e.status.SetScanning(e.chain.ChainID, head, e.lastBlock)
+	}
+
 	ticker := time.NewTicker(evmPollInterval)
 	defer ticker.Stop()
 
@@ -250,8 +255,8 @@ func (e *EVMListener) handleLog(ctx context.Context, l ethtypes.Log) {
 		return
 	}
 
-	from := domain.Address(common.HexToAddress(l.Topics[1].Hex()).Hex())
-	to := domain.Address(common.HexToAddress(l.Topics[2].Hex()).Hex())
+	from := domain.Address(strings.ToLower(common.HexToAddress(l.Topics[1].Hex()).Hex()))
+	to := domain.Address(strings.ToLower(common.HexToAddress(l.Topics[2].Hex()).Hex()))
 
 	isIncoming, _ := e.watched.HasAddress(ctx, e.chain.ChainID, string(to))
 	isOutgoing, _ := e.watched.HasAddress(ctx, e.chain.ChainID, string(from))
