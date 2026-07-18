@@ -14,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
 
+	"github.com/LoopRail/nora/internal/consts"
 	"github.com/LoopRail/nora/internal/domain"
 	"github.com/LoopRail/nora/internal/infrastructure/config"
 	"github.com/LoopRail/nora/pkg/logger"
@@ -56,9 +57,16 @@ func (e *EVMListener) Start(ctx context.Context) error {
 }
 
 func (e *EVMListener) startWSWithReconnect(ctx context.Context) error {
-	rpcURL := e.chain.RPC.WSS
-	if rpcURL == "" {
-		return fmt.Errorf("ws_rpc not configured for chain %s", e.chain.Name)
+	httpClient, err := ethclient.DialContext(ctx, e.chain.RPC.HTTP)
+	if err != nil {
+		return fmt.Errorf("http dial: %w", err)
+	}
+	defer httpClient.Close()
+
+	wsRPC := e.chain.RPC.WSS
+	if wsRPC == "" {
+		logger.Info("evm: no wss configured, using poll mode", "event", "poll_mode", "chain", e.chain.Name)
+		return e.runPollLoop(ctx, httpClient)
 	}
 
 	backoff := time.Second
@@ -69,9 +77,9 @@ func (e *EVMListener) startWSWithReconnect(ctx context.Context) error {
 			return ctx.Err()
 		}
 
-		logger.Info("evm: connecting ws", "event", "ws_connecting", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "rpc", rpcURL)
+		logger.Info("evm: connecting ws", "event", "ws_connecting", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "rpc", wsRPC)
 
-		err := e.runWS(ctx, rpcURL)
+		err := e.runWS(ctx, httpClient, wsRPC)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -94,14 +102,14 @@ func (e *EVMListener) startWSWithReconnect(ctx context.Context) error {
 	}
 }
 
-func (e *EVMListener) runWS(ctx context.Context, wsRPC string) error {
-	client, err := ethclient.DialContext(ctx, wsRPC)
+func (e *EVMListener) runWS(ctx context.Context, httpClient *ethclient.Client, wsRPC string) error {
+	wsClient, err := ethclient.DialContext(ctx, wsRPC)
 	if err != nil {
 		return fmt.Errorf("ws dial: %w", err)
 	}
-	defer client.Close()
+	defer wsClient.Close()
 
-	head, err := client.BlockNumber(ctx)
+	head, err := httpClient.BlockNumber(ctx)
 	if err != nil {
 		return fmt.Errorf("head block: %w", err)
 	}
@@ -118,15 +126,16 @@ func (e *EVMListener) runWS(ctx context.Context, wsRPC string) error {
 
 	if e.lastBlock < head {
 		logger.Info("evm: catching up", "event", "catchup", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "from", e.lastBlock, "to", head)
-		if err := e.fillGap(ctx, client, e.lastBlock+1, head); err != nil {
+		if err := e.fillGap(ctx, httpClient, e.lastBlock+1, head); err != nil {
 			return fmt.Errorf("gap fill: %w", err)
 		}
 	}
 
 	logCh := make(chan ethtypes.Log, 100)
-	sub, err := client.SubscribeFilterLogs(ctx, ethereum.FilterQuery{}, logCh)
+	sub, err := wsClient.SubscribeFilterLogs(ctx, ethereum.FilterQuery{}, logCh)
 	if err != nil {
-		return fmt.Errorf("ws subscribe: %w", err)
+		logger.Warn("evm: ws subscribe failed, falling back to poll", "event", "ws_poll_fallback", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "error", err)
+		return e.runPollLoop(ctx, httpClient)
 	}
 	defer sub.Unsubscribe()
 
@@ -147,6 +156,28 @@ func (e *EVMListener) runWS(ctx context.Context, wsRPC string) error {
 			return fmt.Errorf("ws error: %w", err)
 		case l := <-logCh:
 			e.handleLog(ctx, l)
+		case <-ticker.C:
+			e.gapFillTick(ctx, httpClient)
+		}
+	}
+}
+
+func (e *EVMListener) runPollLoop(ctx context.Context, client *ethclient.Client) error {
+	logger.Info("evm: poll mode active", "event", "poll_active", "chain", e.chain.Name, "chain_id", e.chain.ChainID)
+
+	if e.status != nil {
+		if head, err := client.BlockNumber(ctx); err == nil {
+			e.status.SetScanning(e.chain.ChainID, head, e.lastBlock)
+		}
+	}
+
+	ticker := time.NewTicker(consts.EVMPollInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
 		case <-ticker.C:
 			e.gapFillTick(ctx, client)
 		}
