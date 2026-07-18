@@ -7,8 +7,8 @@ WORKDIR /app
 COPY go.mod go.sum* ./
 RUN go mod download
 
-COPY .air.toml ./
+COPY .air.toml /etc/air.toml
 
 EXPOSE 9090
 
-CMD ["air", "-c", ".air.toml"]
+CMD ["air", "-c", "/etc/air.toml"]
