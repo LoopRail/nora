@@ -11,6 +11,7 @@ import (
 
 	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/rpc"
+	"github.com/gagliardetto/solana-go/rpc/jsonrpc"
 
 	"github.com/LoopRail/nora/internal/consts"
 	"github.com/LoopRail/nora/internal/domain"
@@ -106,18 +107,9 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) (bool, error
 
 	logger.Info("svm poll: found transfers on-chain", "event", "transfers_found", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "count", len(allSigs), "mint", mint.String())
 
-	// Track latest slot from mint signatures regardless of watched addresses
 	var headSlot uint64
 	if len(allSigs) > 0 {
 		headSlot = allSigs[0].Slot
-		if headSlot > s.lastSlot {
-			s.mu.Lock()
-			s.lastSlot = headSlot
-			s.mu.Unlock()
-			if err := s.store.SaveLastBlock(ctx, s.chain.ChainID, headSlot); err != nil {
-				logger.Warn("failed to save last slot", "chain_id", s.chain.ChainID, "error", err)
-			}
-		}
 	}
 
 	addrs, err := s.watched.ListAddresses(ctx, s.chain.ChainID)
@@ -196,6 +188,9 @@ func (s *SVMListener) pollATA(ctx context.Context, client *rpc.Client, ata solan
 			continue
 		}
 
+		// Throttle RPC calls to avoid rate limits
+		time.Sleep(100 * time.Millisecond)
+
 		event, err := s.fetchAndParse(ctx, client, sig, owner)
 		if err != nil {
 			logger.Warn("fetch tx failed", "event", "fetch_tx_error", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "sig", sigStr, "error", err)
@@ -242,12 +237,27 @@ func (s *SVMListener) pollATA(ctx context.Context, client *rpc.Client, ata solan
 
 func (s *SVMListener) fetchAndParse(ctx context.Context, client *rpc.Client, sig *rpc.TransactionSignature, owner solana.PublicKey) (*domain.TransferEvent, error) {
 	maxVer := uint64(0)
-	parsed, err := client.GetParsedTransaction(ctx, sig.Signature, &rpc.GetParsedTransactionOpts{
-		Commitment:                     rpc.CommitmentConfirmed,
-		MaxSupportedTransactionVersion: &maxVer,
-	})
+
+	var parsed *rpc.GetParsedTransactionResult
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(500*(1<<uint(attempt-1))) * time.Millisecond)
+		}
+		parsed, err = client.GetParsedTransaction(ctx, sig.Signature, &rpc.GetParsedTransactionOpts{
+			Commitment:                     rpc.CommitmentConfirmed,
+			MaxSupportedTransactionVersion: &maxVer,
+		})
+		if err == nil {
+			break
+		}
+		if !isRateLimited(err) {
+			return nil, fmt.Errorf("get parsed tx: %w", err)
+		}
+		logger.Warn("rpc rate limited, retrying", "event", "rpc_rate_limit", "chain", s.chain.Name, "attempt", attempt+1)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("get parsed tx: %w", err)
+		return nil, fmt.Errorf("get parsed tx after retries: %w", err)
 	}
 	if parsed == nil || parsed.Transaction == nil || parsed.Meta == nil {
 		return nil, nil
@@ -389,3 +399,10 @@ func getAssociatedTokenAddress(mint, owner solana.PublicKey) solana.PublicKey {
 }
 
 var _ ports.ChainListener = (*SVMListener)(nil)
+
+func isRateLimited(err error) bool {
+	if rpcErr, ok := err.(*jsonrpc.RPCError); ok {
+		return rpcErr.Code == 429
+	}
+	return false
+}
