@@ -9,8 +9,16 @@
     <span class="state state-{{.State}}">{{.State}}</span>
   </div>
   <div class="row">
-    <span class="label">Last Block</span>
+    <span class="label">Head</span>
+    <span class="value block-num">{{if gt .HeadBlock 0}}{{.HeadBlock}}{{else}}—{{end}}</span>
+  </div>
+  <div class="row">
+    <span class="label">Indexed</span>
     <span class="value block-num">{{if gt .LastBlock 0}}{{.LastBlock}}{{else}}—{{end}}</span>
+  </div>
+  <div class="row">
+    <span class="label">Sync</span>
+    {{if eq .SyncStatus "synced"}}<span class="state state-running">synced</span>{{else}}<span class="state state-scanning">{{.BlocksBehind}} behind</span>{{end}}
   </div>
   {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
 </div>{{end}}
