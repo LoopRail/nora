@@ -1,6 +1,8 @@
 base:
   chain_id: 8453
-  rpc: "https://mainnet.base.org"
+  rpc:
+    http: "https://mainnet.base.org"
+    wss: "wss://mainnet.base.org"
   confirmations: 5
   network_type: evm
   tokens:
@@ -9,9 +11,22 @@ base:
       decimals: 6
       permit: eip2612
 
+arbitrum:
+  chain_id: 42161
+  rpc:
+    http: "https://arb1.arbitrum.io/rpc"
+    wss: "wss://arb1.arbitrum.io/ws"
+  confirmations: 5
+  network_type: evm
+  tokens:
+    - symbol: USDC
+      address: "0xaf88d065e77c8cC2239327C5EDb3A432268e5831"
+      decimals: 6
+
 solana:
   chain_id: 1
-  rpc: "https://api.mainnet-beta.solana.com"
+  rpc:
+    http: "https://api.mainnet-beta.solana.com"
   network_type: svm
   confirmations: 32
   tokens:

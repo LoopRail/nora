@@ -1,6 +1,9 @@
 package config
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/LoopRail/nora/internal/consts"
 	"github.com/LoopRail/nora/internal/domain"
 )
@@ -10,10 +13,28 @@ const (
 	PermitNone    domain.PermitType = domain.PermitType(consts.PermitNone)
 )
 
+type RPC struct {
+	HTTP string `yaml:"http"`
+	WSS  string `yaml:"wss"`
+}
+
+func (r RPC) Validate() error {
+	if r.HTTP == "" {
+		return fmt.Errorf("rpc.http is required")
+	}
+	if !strings.HasPrefix(r.HTTP, "http://") && !strings.HasPrefix(r.HTTP, "https://") {
+		return fmt.Errorf("rpc.http must be a full URL (http:// or https://), got: %s", r.HTTP)
+	}
+	if r.WSS != "" && !strings.HasPrefix(r.WSS, "ws://") && !strings.HasPrefix(r.WSS, "wss://") {
+		return fmt.Errorf("rpc.wss must be a full URL (ws:// or wss://), got: %s", r.WSS)
+	}
+	return nil
+}
+
 type ChainConfig struct {
 	Name          string             `yaml:"-"`
 	ChainID       int64              `yaml:"chain_id"`
-	RPC           string             `yaml:"rpc"`
+	RPC           RPC                `yaml:"rpc"`
 	Confirmations int                `yaml:"confirmations"`
 	NetworkType   domain.NetworkType `yaml:"network_type"`
 	Tokens        []domain.Token     `yaml:"tokens"`

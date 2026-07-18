@@ -56,8 +56,10 @@ func (e *EVMListener) Start(ctx context.Context) error {
 }
 
 func (e *EVMListener) startWSWithReconnect(ctx context.Context) error {
-	rpcURL := strings.Replace(e.chain.RPC, "https://", "wss://", 1)
-	rpcURL = strings.Replace(rpcURL, "http://", "ws://", 1)
+	rpcURL := e.chain.RPC.WSS
+	if rpcURL == "" {
+		return fmt.Errorf("ws_rpc not configured for chain %s", e.chain.Name)
+	}
 
 	backoff := time.Second
 	const maxBackoff = 30 * time.Second

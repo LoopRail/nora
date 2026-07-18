@@ -35,7 +35,7 @@ func NewConfirmationTracker(chain config.ChainConfig, store ports.BlockStore, pu
 
 // Start blocks until ctx is cancelled.
 func (ct *ConfirmationTracker) Start(ctx context.Context) error {
-	client, err := ethclient.DialContext(ctx, ct.chain.RPC)
+	client, err := ethclient.DialContext(ctx, ct.chain.RPC.HTTP)
 	if err != nil {
 		return fmt.Errorf("confirmation tracker dial: %w", err)
 	}

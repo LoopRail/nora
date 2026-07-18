@@ -58,7 +58,7 @@ func (s *SVMListener) Start(ctx context.Context) error {
 		logger.Info("resuming from slot", "event", "slot_resume", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "slot", lb)
 	}
 
-	client := rpc.New(s.chain.RPC)
+	client := rpc.New(s.chain.RPC.HTTP)
 
 	idleInterval := 30 * time.Second
 	activeInterval := svmPollInterval
