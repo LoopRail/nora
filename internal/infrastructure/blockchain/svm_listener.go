@@ -106,11 +106,26 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) (bool, error
 
 	logger.Info("svm poll: found transfers on-chain", "event", "transfers_found", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "count", len(allSigs), "mint", mint.String())
 
+	// Track latest slot from mint signatures regardless of watched addresses
+	if len(allSigs) > 0 {
+		if latestSlot := allSigs[0].Slot; latestSlot > s.lastSlot {
+			s.mu.Lock()
+			s.lastSlot = latestSlot
+			s.mu.Unlock()
+			if err := s.store.SaveLastBlock(ctx, s.chain.ChainID, latestSlot); err != nil {
+				logger.Warn("failed to save last slot", "chain_id", s.chain.ChainID, "error", err)
+			}
+		}
+	}
+
 	addrs, err := s.watched.ListAddresses(ctx, s.chain.ChainID)
 	if err != nil {
 		return false, fmt.Errorf("list addresses: %w", err)
 	}
 	if len(addrs) == 0 {
+		if s.status != nil {
+			s.status.SetRunning(s.chain.ChainID)
+		}
 		return false, nil
 	}
 

@@ -23,6 +23,7 @@ type AddressRegistry interface {
 }
 
 type StatusUpdater interface {
+	SetRunning(chainID int64)
 	SetScanning(chainID int64, block uint64)
 	SetError(chainID int64, err string)
 }
