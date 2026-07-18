@@ -73,6 +73,9 @@ func (s *SVMListener) Start(ctx context.Context) error {
 			hasAddrs, err := s.poll(ctx, client)
 			if err != nil {
 				logger.Error("svm poll failed", "event", "poll_error", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "error", err)
+				if s.status != nil {
+					s.status.SetError(s.chain.ChainID, err.Error())
+				}
 			}
 			newInterval := idleInterval
 			if hasAddrs {

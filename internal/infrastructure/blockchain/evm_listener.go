@@ -124,6 +124,9 @@ func (e *EVMListener) startPoller(ctx context.Context) error {
 		case <-ticker.C:
 			if err := e.pollWithRetry(ctx, client); err != nil {
 				logger.Error("poll failed after retries", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "network_type", "evm", "error", err)
+				if e.status != nil {
+					e.status.SetError(e.chain.ChainID, err.Error())
+				}
 			}
 		}
 	}
