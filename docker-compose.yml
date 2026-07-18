@@ -85,7 +85,7 @@ services:
       INDEXER_LOG_LEVEL: "debug"
     volumes:
       - .:/app
-      - /tmp/air:/tmp/air
+      - /app/tmp
       - go_mod_cache:/go/pkg/mod
       - go_build_cache:/root/.cache/go-build
     depends_on:
