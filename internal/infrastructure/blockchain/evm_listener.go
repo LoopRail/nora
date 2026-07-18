@@ -123,13 +123,8 @@ func (e *EVMListener) runWS(ctx context.Context, wsRPC string) error {
 		}
 	}
 
-	query := ethereum.FilterQuery{
-		Addresses: e.tokenAddresses(),
-		Topics:    [][]common.Hash{{transferTopic}},
-	}
-
 	logCh := make(chan ethtypes.Log, 100)
-	sub, err := client.SubscribeFilterLogs(ctx, query, logCh)
+	sub, err := client.SubscribeFilterLogs(ctx, ethereum.FilterQuery{}, logCh)
 	if err != nil {
 		return fmt.Errorf("ws subscribe: %w", err)
 	}
@@ -227,7 +222,7 @@ func (e *EVMListener) fillGap(ctx context.Context, client *ethclient.Client, fro
 }
 
 func (e *EVMListener) handleLog(ctx context.Context, l ethtypes.Log) {
-	if len(l.Topics) < 3 {
+	if len(l.Topics) < 3 || l.Topics[0] != transferTopic {
 		return
 	}
 
