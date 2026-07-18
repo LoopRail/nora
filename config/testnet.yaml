@@ -11,7 +11,7 @@ base_sepolia:
 
 solana_devnet:
   chain_id: 800000000
-  rpc: "https://api.devnet.solana.com"
+  rpc: https://devnet.helius-rpc.com/?api-key=${HELIUS_API_KEY:?}
   network_type: svm
   confirmations: 32
   tokens:
