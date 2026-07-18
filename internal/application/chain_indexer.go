@@ -30,6 +30,7 @@ func NewChainIndexer(
 	watched ports.AddressRegistry,
 	pub ports.Publisher,
 	store ports.BlockStore,
+	status ports.StatusUpdater,
 ) (*ChainIndexer, error) {
 	ci := &ChainIndexer{
 		ctx:     ctx,
@@ -41,9 +42,9 @@ func NewChainIndexer(
 
 	switch chain.NetworkType {
 	case domain.EVM:
-		ci.listener = blockchain.NewEVMListener(chain, watched, pub, store)
+		ci.listener = blockchain.NewEVMListener(chain, watched, pub, store, status)
 	case domain.SVM:
-		ci.listener = blockchain.NewSVMListener(chain, watched, pub, store)
+		ci.listener = blockchain.NewSVMListener(chain, watched, pub, store, status)
 	default:
 		return nil, fmt.Errorf("unsupported network type: %s", chain.NetworkType)
 	}

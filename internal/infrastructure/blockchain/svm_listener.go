@@ -28,18 +28,20 @@ type SVMListener struct {
 	watched ports.AddressRegistry
 	pub     ports.Publisher
 	store   ports.BlockStore
+	status  ports.StatusUpdater
 
 	mu       sync.Mutex
 	lastSlot uint64
 	seenSigs map[string]struct{}
 }
 
-func NewSVMListener(chain config.ChainConfig, watched ports.AddressRegistry, pub ports.Publisher, store ports.BlockStore) *SVMListener {
+func NewSVMListener(chain config.ChainConfig, watched ports.AddressRegistry, pub ports.Publisher, store ports.BlockStore, status ports.StatusUpdater) *SVMListener {
 	return &SVMListener{
 		chain:    chain,
 		watched:  watched,
 		pub:      pub,
 		store:    store,
+		status:   status,
 		seenSigs: make(map[string]struct{}),
 	}
 }
@@ -133,6 +135,10 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) (bool, error
 	}
 
 	logger.Info("svm poll: summary", "event", "poll_summary", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "signatures", totalSigs, "detected", totalDetected)
+
+	if s.status != nil {
+		s.status.SetScanning(s.chain.ChainID, s.lastSlot)
+	}
 
 	return true, nil
 }

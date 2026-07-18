@@ -31,17 +31,19 @@ type EVMListener struct {
 	watched ports.AddressRegistry
 	pub     ports.Publisher
 	store   ports.BlockStore
+	status  ports.StatusUpdater
 
 	mu        sync.Mutex
 	lastBlock uint64
 }
 
-func NewEVMListener(chain config.ChainConfig, watched ports.AddressRegistry, pub ports.Publisher, store ports.BlockStore) *EVMListener {
+func NewEVMListener(chain config.ChainConfig, watched ports.AddressRegistry, pub ports.Publisher, store ports.BlockStore, status ports.StatusUpdater) *EVMListener {
 	return &EVMListener{
 		chain:   chain,
 		watched: watched,
 		pub:     pub,
 		store:   store,
+		status:  status,
 	}
 }
 
@@ -221,6 +223,10 @@ func (e *EVMListener) poll(ctx context.Context, client *ethclient.Client) error 
 
 	if err := e.store.SaveLastBlock(ctx, e.chain.ChainID, head); err != nil {
 		logger.Warn("evm poll: save block failed", "event", "poll_error", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "error", err)
+	}
+
+	if e.status != nil {
+		e.status.SetScanning(e.chain.ChainID, head)
 	}
 
 	return nil

@@ -73,11 +73,12 @@ func (a *App) runIndexer(_ *cobra.Command, _ []string) {
 	store := persistence.NewRedisBlockStore(a.redisClient)
 	registry := persistence.NewRedisAddressStore(a.redisClient)
 	pub := pubsub.NewChannelPublisher(1000)
+	status := httpsrv.NewStatusRegistry()
 
 	logger.Info("using redis persistence")
 
 	// Health server
-	startHealthServer(&wg, ctx, a.Config.Indexer.HealthAddr, store)
+	startHealthServer(&wg, ctx, a.Config.Indexer.HealthAddr, store, status)
 
 	// Event processor
 	startEventProcessor(&wg, pub)
@@ -86,7 +87,8 @@ func (a *App) runIndexer(_ *cobra.Command, _ []string) {
 	for name, chain := range a.Config.Chain.Chains {
 		chain.Name = name
 		a.Config.Chain.Chains[name] = chain
-		startChainIndexer(&wg, ctx, name, chain, registry, pub, store)
+		status.Register(name, chain.ChainID, string(chain.NetworkType))
+		startChainIndexer(&wg, ctx, name, chain, registry, pub, store, status)
 
 		if chain.NetworkType == domain.EVM {
 			startConfirmationTracker(&wg, ctx, name, chain, store, pub)
@@ -101,11 +103,11 @@ func (a *App) runIndexer(_ *cobra.Command, _ []string) {
 	logger.Info("indexer shutdown complete")
 }
 
-func startHealthServer(wg *sync.WaitGroup, ctx context.Context, addr string, store ports.BlockStore) {
+func startHealthServer(wg *sync.WaitGroup, ctx context.Context, addr string, store ports.BlockStore, status *httpsrv.StatusRegistry) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		h := httpsrv.NewHealthServer(addr, store)
+		h := httpsrv.NewHealthServer(addr, store, status)
 		if err := h.Start(ctx); err != nil {
 			logger.Error("health server exited", "error", err)
 		}
@@ -141,19 +143,22 @@ func startEventProcessor(wg *sync.WaitGroup, pub *pubsub.ChannelPublisher) {
 	}()
 }
 
-func startChainIndexer(wg *sync.WaitGroup, ctx context.Context, name string, chain config.ChainConfig, registry ports.AddressRegistry, pub *pubsub.ChannelPublisher, store ports.BlockStore) {
-	ci, err := application.NewChainIndexer(ctx, name, chain, registry, pub, store)
+func startChainIndexer(wg *sync.WaitGroup, ctx context.Context, name string, chain config.ChainConfig, registry ports.AddressRegistry, pub *pubsub.ChannelPublisher, store ports.BlockStore, status *httpsrv.StatusRegistry) {
+	ci, err := application.NewChainIndexer(ctx, name, chain, registry, pub, store, status)
 	if err != nil {
 		logger.Error("failed to create indexer", "chain", name, "error", err)
 		sentry.CaptureTransferError(name, chain.ChainID, err)
+		status.SetError(chain.ChainID, err.Error())
 		return
 	}
 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		status.SetRunning(chain.ChainID)
 		logger.Info("starting chain indexer", "chain", name)
 		ci.Start()
+		status.SetStopped(chain.ChainID)
 		logger.Info("chain indexer stopped", "chain", name)
 	}()
 }
