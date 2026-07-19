@@ -1,8 +1,8 @@
 base_sepolia:
   chain_id: 84532
   rpc:
-    http: "https://sepolia.base.org"
-    wss: "wss://sepolia.base.org"
+    http: "https://base-sepolia-rpc.publicnode.com"
+    wss: "wss://base-sepolia-rpc.publicnode.com"
   network_type: evm
   confirmations: 3
   tokens:
@@ -14,7 +14,8 @@ base_sepolia:
 solana_devnet:
   chain_id: 800000000
   rpc:
-    http: "https://devnet.helius-rpc.com/?api-key=${HELIUS_API_KEY:?}"
+    http: https://devnet.helius-rpc.com/?api-key=${HELIUS_API_KEY:?}
+    wss: wss://devnet.helius-rpc.com/?api-key=${HELIUS_API_KEY:?}
   network_type: svm
   confirmations: 32
   tokens:

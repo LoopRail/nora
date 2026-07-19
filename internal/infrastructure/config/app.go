@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/emperorsixpacks/yamlx"
+	"github.com/LoopRail/nora/pkg/vault"
 )
 
 type AppConfig struct {
@@ -20,6 +21,7 @@ type AppConfig struct {
 	Sentry  SentryConfig  `yaml:"sentry,omitempty"`
 	Grafana GrafanaConfig `yaml:"grafana,omitempty"`
 	Loki    LokiConfig    `yaml:"loki,omitempty"`
+	Vault   VaultConfig   `yaml:"vault,omitempty"`
 }
 
 type EnvConfig struct {
@@ -50,6 +52,13 @@ type GrafanaConfig struct {
 type LokiConfig struct {
 	URL     string `yaml:"url,omitempty"`
 	Enabled bool   `yaml:"enabled,omitempty"`
+}
+
+type VaultConfig struct {
+	Enabled   bool   `yaml:"enabled,omitempty"`
+	Address   string `yaml:"address,omitempty"`
+	Token     string `yaml:"token,omitempty"`
+	MountPath string `yaml:"mount_path,omitempty"`
 }
 
 type ServerConfig struct {
@@ -158,5 +167,85 @@ func LoadConfig(path string) (AppConfig, error) {
 	if err != nil {
 		return AppConfig{}, fmt.Errorf("Config file is not valid: %w", err)
 	}
+
+	if config.Vault.Enabled {
+		if err := config.resolveVaultSecrets(); err != nil {
+			return AppConfig{}, fmt.Errorf("vault secrets: %w", err)
+		}
+	}
+
 	return config, err
+}
+
+func (c *AppConfig) resolveVaultSecrets() error {
+	vaultClient, err := vault.NewClient(vault.Config{
+		Address:   c.Vault.Address,
+		Token:     c.Vault.Token,
+		MountPath: c.Vault.MountPath,
+	})
+	if err != nil {
+		return err
+	}
+
+	for name, chain := range c.Chain.Chains {
+		if chain.NetworkType == "evm" {
+			if strings.Contains(chain.RPC.HTTP, "${") {
+				resolved, err := resolveVaultRefs(vaultClient, chain.RPC.HTTP)
+				if err != nil {
+					return fmt.Errorf("chain %s http rpc: %w", name, err)
+				}
+				chain.RPC.HTTP = resolved
+			}
+			if chain.RPC.WSS != "" && strings.Contains(chain.RPC.WSS, "${") {
+				resolved, err := resolveVaultRefs(vaultClient, chain.RPC.WSS)
+				if err != nil {
+					return fmt.Errorf("chain %s wss rpc: %w", name, err)
+				}
+				chain.RPC.WSS = resolved
+			}
+		}
+		if chain.NetworkType == "svm" {
+			if strings.Contains(chain.RPC.HTTP, "${") {
+				resolved, err := resolveVaultRefs(vaultClient, chain.RPC.HTTP)
+				if err != nil {
+					return fmt.Errorf("chain %s http rpc: %w", name, err)
+				}
+				chain.RPC.HTTP = resolved
+			}
+		}
+		c.Chain.Chains[name] = chain
+	}
+
+	return nil
+}
+
+func resolveVaultRefs(client *vault.Client, value string) (string, error) {
+	for {
+		start := strings.Index(value, "${")
+		if start == -1 {
+			break
+		}
+		end := strings.Index(value[start:], "}")
+		if end == -1 {
+			break
+		}
+		end += start
+
+		varName := value[start+2 : end]
+		parts := strings.SplitN(varName, ":", 2)
+		secretPath := parts[0]
+		key := "value"
+		if len(parts) > 1 {
+			key = parts[1]
+		}
+
+		secretVal, err := client.GetSecretValue(secretPath, key)
+		if err != nil {
+			return "", fmt.Errorf("resolve %s: %w", varName, err)
+		}
+
+		value = value[:start] + secretVal + value[end+1:]
+	}
+
+	return value, nil
 }
