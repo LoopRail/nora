@@ -35,6 +35,7 @@ type ChainConfig struct {
 	Name          string             `yaml:"-"`
 	ChainID       int64              `yaml:"chain_id"`
 	RPC           RPC                `yaml:"rpc"`
+	StartBlock    uint64             `yaml:"start_block,omitempty"`
 	Confirmations int                `yaml:"confirmations"`
 	NetworkType   domain.NetworkType `yaml:"network_type"`
 	Tokens        []domain.Token     `yaml:"tokens"`
