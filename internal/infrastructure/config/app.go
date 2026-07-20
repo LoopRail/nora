@@ -8,20 +8,23 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/emperorsixpacks/yamlx"
 	"github.com/LoopRail/nora/pkg/vault"
+	"github.com/emperorsixpacks/yamlx"
 )
 
 type AppConfig struct {
-	Env     EnvConfig     `yaml:"env,required"`
-	Storage StorageConfig `yaml:"storage,required"`
-	Server  ServerConfig  `yaml:"server,required"`
-	Chain   TokensConfig  `yaml:"chain,required"`
-	Indexer IndexerConfig `yaml:"indexer,required"`
+	Env           EnvConfig           `yaml:"env,required"`
+	Storage       StorageConfig       `yaml:"storage,required"`
+	Server        ServerConfig        `yaml:"server,required"`
+	Chain         TokensConfig        `yaml:"chain,required"`
+	Indexer       IndexerConfig       `yaml:"indexer,required"`
+	Observability ObservabilityConfig `yaml:"observability,omitempty"`
+}
+
+type ObservabilityConfig struct {
 	Sentry  SentryConfig  `yaml:"sentry,omitempty"`
 	Grafana GrafanaConfig `yaml:"grafana,omitempty"`
 	Loki    LokiConfig    `yaml:"loki,omitempty"`
-	Vault   VaultConfig   `yaml:"vault,omitempty"`
 }
 
 type EnvConfig struct {
@@ -67,9 +70,9 @@ type ServerConfig struct {
 }
 
 type StorageConfig struct {
-	Environment string         `yaml:"env"`
-	Redis       RedisConfig    `yaml:"redis,required"`
-	Database    DatabaseConfig `yaml:"database,required"`
+	Redis    RedisConfig    `yaml:"redis,required"`
+	Database DatabaseConfig `yaml:"database,required"`
+	Vault    VaultConfig    `yaml:"vault,omitempty"`
 }
 
 type RedisConfig struct {
@@ -168,7 +171,7 @@ func LoadConfig(path string) (AppConfig, error) {
 		return AppConfig{}, fmt.Errorf("Config file is not valid: %w", err)
 	}
 
-	if config.Vault.Enabled {
+	if config.Storage.Vault.Enabled {
 		if err := config.resolveVaultSecrets(); err != nil {
 			return AppConfig{}, fmt.Errorf("vault secrets: %w", err)
 		}
@@ -179,9 +182,9 @@ func LoadConfig(path string) (AppConfig, error) {
 
 func (c *AppConfig) resolveVaultSecrets() error {
 	vaultClient, err := vault.NewClient(vault.Config{
-		Address:   c.Vault.Address,
-		Token:     c.Vault.Token,
-		MountPath: c.Vault.MountPath,
+		Address:   c.Storage.Vault.Address,
+		Token:     c.Storage.Vault.Token,
+		MountPath: c.Storage.Vault.MountPath,
 	})
 	if err != nil {
 		return err
@@ -189,14 +192,14 @@ func (c *AppConfig) resolveVaultSecrets() error {
 
 	for name, chain := range c.Chain.Chains {
 		if chain.NetworkType == "evm" {
-			if strings.Contains(chain.RPC.HTTP, "${") {
+			if strings.Contains(chain.RPC.HTTP, "vault:") {
 				resolved, err := resolveVaultRefs(vaultClient, chain.RPC.HTTP)
 				if err != nil {
 					return fmt.Errorf("chain %s http rpc: %w", name, err)
 				}
 				chain.RPC.HTTP = resolved
 			}
-			if chain.RPC.WSS != "" && strings.Contains(chain.RPC.WSS, "${") {
+			if chain.RPC.WSS != "" && strings.Contains(chain.RPC.WSS, "vault:") {
 				resolved, err := resolveVaultRefs(vaultClient, chain.RPC.WSS)
 				if err != nil {
 					return fmt.Errorf("chain %s wss rpc: %w", name, err)
@@ -205,7 +208,7 @@ func (c *AppConfig) resolveVaultSecrets() error {
 			}
 		}
 		if chain.NetworkType == "svm" {
-			if strings.Contains(chain.RPC.HTTP, "${") {
+			if strings.Contains(chain.RPC.HTTP, "vault:") {
 				resolved, err := resolveVaultRefs(vaultClient, chain.RPC.HTTP)
 				if err != nil {
 					return fmt.Errorf("chain %s http rpc: %w", name, err)
@@ -221,18 +224,19 @@ func (c *AppConfig) resolveVaultSecrets() error {
 
 func resolveVaultRefs(client *vault.Client, value string) (string, error) {
 	for {
-		start := strings.Index(value, "${")
-		if start == -1 {
+		idx := strings.Index(value, "vault:")
+		if idx == -1 {
 			break
 		}
-		end := strings.Index(value[start:], "}")
-		if end == -1 {
-			break
-		}
-		end += start
 
-		varName := value[start+2 : end]
-		parts := strings.SplitN(varName, ":", 2)
+		rest := value[idx+6:]
+		end := strings.IndexAny(rest, " \"'")
+		if end == -1 {
+			end = len(rest)
+		}
+
+		ref := rest[:end]
+		parts := strings.SplitN(ref, "/", 2)
 		secretPath := parts[0]
 		key := "value"
 		if len(parts) > 1 {
@@ -241,10 +245,10 @@ func resolveVaultRefs(client *vault.Client, value string) (string, error) {
 
 		secretVal, err := client.GetSecretValue(secretPath, key)
 		if err != nil {
-			return "", fmt.Errorf("resolve %s: %w", varName, err)
+			return "", fmt.Errorf("resolve vault:%s: %w", ref, err)
 		}
 
-		value = value[:start] + secretVal + value[end+1:]
+		value = value[:idx] + secretVal + value[idx+6+end:]
 	}
 
 	return value, nil

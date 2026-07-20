@@ -1,9 +1,9 @@
 base_sepolia:
   chain_id: 84532
   rpc:
-    http: "https://base-sepolia-rpc.publicnode.com"
-    wss: "wss://base-sepolia-rpc.publicnode.com"
-  network_type: evm
+    http: https://base-sepolia.g.alchemy.com/v2/${ALCHEMY_API_KEY:?}
+    wss: wss://base-sepolia.g.alchemy.com/v2/${ALCHEMY_API_KEY:?}
+    network_type: evm
   confirmations: 3
   tokens:
     - symbol: USDC

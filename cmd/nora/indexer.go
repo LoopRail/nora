@@ -36,12 +36,12 @@ func (a *App) runIndexer(_ *cobra.Command, _ []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	flushSentry := sentry.Init(a.Config.Sentry)
+	flushSentry := sentry.Init(a.Config.Observability.Sentry)
 	defer flushSentry()
 
 	// Connect Loki writer if configured
-	if a.Config.Loki.Enabled && a.Config.Loki.URL != "" {
-		lokiWriter := loki.NewWriter(a.Config.Loki.URL, "nora-indexer")
+	if a.Config.Observability.Loki.Enabled && a.Config.Observability.Loki.URL != "" {
+		lokiWriter := loki.NewWriter(a.Config.Observability.Loki.URL, "nora-indexer")
 		if lokiWriter != nil {
 			logger.SetGlobal(logger.New(logger.Config{
 				Level:   logger.LevelInfo,
@@ -49,15 +49,15 @@ func (a *App) runIndexer(_ *cobra.Command, _ []string) {
 				JSON:    true,
 			}))
 			defer lokiWriter.Close()
-			logger.Info("loki writer connected", "url", a.Config.Loki.URL)
+			logger.Info("loki writer connected", "url", a.Config.Observability.Loki.URL)
 		}
 	}
 
 	logger.Info("config loaded", "chains", len(a.Config.Chain.Chains))
 
 	// Push Grafana dashboard (auto-generated from chain config)
-	if a.Config.Grafana.Enabled {
-		gf := grafana.NewClient(a.Config.Grafana)
+	if a.Config.Observability.Grafana.Enabled {
+		gf := grafana.NewClient(a.Config.Observability.Grafana)
 		if err := gf.PushDashboard(a.Config.Chain.Chains); err != nil {
 			logger.Warn("grafana dashboard push failed (non-fatal)", "error", err)
 		}
