@@ -92,6 +92,7 @@ func (a *App) createRedisClient() error {
 	a.redisClient = redis.NewClient(&redis.Options{
 		Addr:     a.Config.Storage.Redis.GetRedisAddr(),
 		Password: a.Config.Storage.Redis.Password,
+		Username: a.Config.Storage.Redis.Username,
 		DB:       0,
 	})
 	if err := a.redisClient.Ping(context.Background()).Err(); err != nil {

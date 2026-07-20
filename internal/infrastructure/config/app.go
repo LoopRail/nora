@@ -79,6 +79,7 @@ type RedisConfig struct {
 	Addr     string `yaml:"redis_addr,omitempty"`
 	Port     int    `yaml:"redis_port,omitempty"`
 	Host     string `yaml:"redis_host,omitempty"`
+	Username string `yaml:"redis_username,omitempty"`
 	Password string `yaml:"redis_password,omitempty"`
 }
 
