@@ -227,6 +227,15 @@ func (e *EVMListener) fillGap(ctx context.Context, client *ethclient.Client, fro
 			Topics:    [][]common.Hash{{transferTopic}},
 		})
 		if err != nil {
+			errStr := err.Error()
+			if strings.Contains(errStr, "403") || strings.Contains(errStr, "Archive") {
+				logger.Warn("evm: archive limit reached, skipping to head", "event", "archive_skip", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "from", start, "to", to)
+				e.mu.Lock()
+				e.lastBlock = to
+				e.mu.Unlock()
+				_ = e.store.SaveLastBlock(ctx, e.chain.ChainID, to)
+				return nil
+			}
 			return fmt.Errorf("filter logs %d-%d: %w", start, end, err)
 		}
 
