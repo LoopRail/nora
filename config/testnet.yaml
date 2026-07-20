@@ -1,9 +1,9 @@
 base_sepolia:
   chain_id: 84532
+  network_type: evm
   rpc:
     http: https://base-sepolia.g.alchemy.com/v2/${ALCHEMY_API_KEY:?}
     wss: wss://base-sepolia.g.alchemy.com/v2/${ALCHEMY_API_KEY:?}
-    network_type: evm
   confirmations: 3
   tokens:
     - symbol: USDC
@@ -13,10 +13,9 @@ base_sepolia:
 
 solana_devnet:
   chain_id: 800000000
+  network_type: svm
   rpc:
     http: https://devnet.helius-rpc.com/?api-key=${HELIUS_API_KEY:?}
-    wss: wss://devnet.helius-rpc.com/?api-key=${HELIUS_API_KEY:?}
-  network_type: svm
   confirmations: 32
   tokens:
     - symbol: USDC

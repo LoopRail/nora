@@ -1,7 +1,20 @@
 !env? .env.dev
+
 env:
   environment: dev
   network: testnet
+
+server:
+  port: ${SERVER_PORT:-8080}
+  host: ${SERVER_HOST:-0.0.0.0}
+
+chain: !if $network == "testnet" !include testnet.yaml else !include mainnet.yaml
+
+indexer:
+  health_addr: ${INDEXER_HEALTH_ADDR:-:9090}
+  log_level: ${INDEXER_LOG_LEVEL:-info}
+  log_json: ${INDEXER_LOG_JSON:-false}
+
 storage:
   redis:
     redis_port: ${REDIS_PORT:-6379}
@@ -17,14 +30,7 @@ storage:
     address: ${VAULT_ADDRESS:-http://localhost:8200}
     token: ${VAULT_TOKEN:-}
     mount_path: ${VAULT_MOUNT:-secret}
-server:
-  port: ${SERVER_PORT:-8080}
-  host: ${SERVER_HOST:-0.0.0.0}
-chain: !if $network == "testnet" !include testnet.yaml else !include mainnet.yaml
-indexer:
-  health_addr: ${INDEXER_HEALTH_ADDR:-:9090}
-  log_level: ${INDEXER_LOG_LEVEL:-info}
-  log_json: ${INDEXER_LOG_JSON:-false}
+
 observability:
   sentry:
     enabled: ${SENTRY_ENABLED:-false}
@@ -38,4 +44,3 @@ observability:
   loki:
     enabled: ${LOKI_ENABLED:-true}
     url: ${LOKI_URL:-http://loki:3100}
-
