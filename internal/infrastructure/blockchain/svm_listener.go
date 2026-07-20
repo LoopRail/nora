@@ -113,17 +113,13 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) (bool, error
 	}
 
 	if s.lastSlot == 0 && headSlot > 0 {
-		startFrom := headSlot
-		if s.chain.StartBlock > 0 {
-			startFrom = s.chain.StartBlock
-		}
 		s.mu.Lock()
-		s.lastSlot = startFrom
+		s.lastSlot = headSlot
 		s.mu.Unlock()
-		if err := s.store.SaveLastBlock(ctx, s.chain.ChainID, startFrom); err != nil {
+		if err := s.store.SaveLastBlock(ctx, s.chain.ChainID, headSlot); err != nil {
 			logger.Warn("failed to save initial slot", "chain_id", s.chain.ChainID, "error", err)
 		}
-		logger.Info("svm: initialized", "event", "slot_init", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "slot", startFrom)
+		logger.Info("svm: initialized", "event", "slot_init", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "slot", headSlot)
 	}
 
 	addrs, err := s.watched.ListAddresses(ctx, s.chain.ChainID)

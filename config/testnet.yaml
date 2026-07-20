@@ -1,6 +1,5 @@
 base_sepolia:
   chain_id: 84532
-  start_block: 44370613
   rpc:
     http: "https://base-sepolia-rpc.publicnode.com"
     wss: "wss://base-sepolia-rpc.publicnode.com"

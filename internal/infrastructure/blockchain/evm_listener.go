@@ -114,22 +114,17 @@ func (e *EVMListener) runWS(ctx context.Context, httpClient *ethclient.Client, w
 		return fmt.Errorf("head block: %w", err)
 	}
 
-	freshStart := e.lastBlock == 0
 	if e.lastBlock == 0 {
-		startFrom := head
-		if e.chain.StartBlock > 0 {
-			startFrom = e.chain.StartBlock
-		}
 		e.mu.Lock()
-		e.lastBlock = startFrom
+		e.lastBlock = head
 		e.mu.Unlock()
-		if err := e.store.SaveLastBlock(ctx, e.chain.ChainID, startFrom); err != nil {
+		if err := e.store.SaveLastBlock(ctx, e.chain.ChainID, head); err != nil {
 			logger.Warn("failed to save initial block", "chain_id", e.chain.ChainID, "error", err)
 		}
-		logger.Info("evm poll: initialized", "event", "poll_init", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "block", startFrom)
+		logger.Info("evm poll: initialized", "event", "poll_init", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "block", head)
 	}
 
-	if e.lastBlock < head && !(freshStart && e.chain.StartBlock > 0) {
+	if e.lastBlock < head {
 		logger.Info("evm: catching up", "event", "catchup", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "from", e.lastBlock, "to", head)
 		if err := e.fillGap(ctx, httpClient, e.lastBlock+1, head); err != nil {
 			return fmt.Errorf("gap fill: %w", err)
