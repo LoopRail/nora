@@ -8,7 +8,7 @@ server:
   port: ${SERVER_PORT:-8080}
   host: ${SERVER_HOST:-0.0.0.0}
 
-chain: !if $network == "testnet" !include testnet.yaml else !include mainnet.yaml
+chain: !if $env.network == "testnet" !include testnet.yaml else !include mainnet.yaml
 
 indexer:
   health_addr: ${INDEXER_HEALTH_ADDR:-:9090}
@@ -19,9 +19,11 @@ storage:
   redis:
     redis_port: ${REDIS_PORT:-6379}
     redis_host: ${REDIS_HOST:-redis}
+    redis_external_addr: ${REDIS_EXTERNAL_ADDR:-}
   database:
     database_port: ${DATABASE_PORT:-5432}
     database_host: ${DATABASE_HOST:-postgres}
+    database_external_addr: ${DATABASE_EXTERNAL_ADDR:-}
     database_name: ${DATABASE_NAME:-nora}
     database_user: ${DATABASE_USER:-nora}
     database_password: ${DATABASE_PASSWORD:-nora}

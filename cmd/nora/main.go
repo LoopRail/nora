@@ -19,6 +19,7 @@ type App struct {
 	configFile  string
 	Config      *config.AppConfig
 	redisClient *redis.Client
+	indexerReset *bool
 }
 
 func NewApp() *App {
@@ -42,6 +43,7 @@ func (a *App) NewRootCmd() *cobra.Command {
 	cmd.AddCommand(
 		a.newIndexerCmd(),
 		a.newAPICmd(),
+		a.newWatchCmd(),
 	)
 
 	return cmd

@@ -53,12 +53,13 @@ services:
     environment:
       REDIS_PORT: "6379"
       REDIS_HOST: redis
+      REDIS_EXTERNAL_ADDR: "localhost:${REDIS_PORT:-6380}"
       DATABASE_PORT: "5432"
       DATABASE_HOST: postgres
+      DATABASE_EXTERNAL_ADDR: "localhost:${DATABASE_PORT:-5433}"
       DATABASE_NAME: ${DATABASE_NAME:-nora}
       DATABASE_USER: ${DATABASE_USER:-nora}
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:-nora}
-      INDEXER_LOG_JSON: "true"
     depends_on:
       postgres:
         condition: service_healthy
@@ -76,12 +77,13 @@ services:
     environment:
       REDIS_PORT: "6379"
       REDIS_HOST: redis
+      REDIS_EXTERNAL_ADDR: "localhost:${REDIS_PORT:-6380}"
       DATABASE_PORT: "5432"
       DATABASE_HOST: postgres
+      DATABASE_EXTERNAL_ADDR: "localhost:${DATABASE_PORT:-5433}"
       DATABASE_NAME: ${DATABASE_NAME:-nora}
       DATABASE_USER: ${DATABASE_USER:-nora}
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:-nora}
-      INDEXER_LOG_JSON: "true"
       INDEXER_LOG_LEVEL: "debug"
     volumes:
       - .:/app
@@ -114,7 +116,7 @@ services:
       context: .
       dockerfile: docker/Dockerfile.grafana
     ports:
-      - "${GRAFANA_PORT:-3000}:3000"
+      - "${GRAFANA_PORT:-3002}:3000"
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}

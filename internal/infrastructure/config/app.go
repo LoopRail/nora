@@ -76,21 +76,23 @@ type StorageConfig struct {
 }
 
 type RedisConfig struct {
-	Addr     string `yaml:"redis_addr,omitempty"`
-	Port     int    `yaml:"redis_port,omitempty"`
-	Host     string `yaml:"redis_host,omitempty"`
-	Username string `yaml:"redis_username,omitempty"`
-	Password string `yaml:"redis_password,omitempty"`
+	Addr         string `yaml:"redis_addr,omitempty"`
+	Port         int    `yaml:"redis_port,omitempty"`
+	Host         string `yaml:"redis_host,omitempty"`
+	ExternalAddr string `yaml:"redis_external_addr,omitempty"`
+	Username     string `yaml:"redis_username,omitempty"`
+	Password     string `yaml:"redis_password,omitempty"`
 }
 
 type DatabaseConfig struct {
-	DB          string `yaml:"database_db,omitempty,enum=postgres|mysql"`
-	Host        string `yaml:"database_host,omitempty"`
-	Port        int    `yaml:"database_port,omitempty"`
-	Name        string `yaml:"database_name,omitempty"`
-	User        string `yaml:"database_user,omitempty"`
-	Password    string `yaml:"database_password,omitempty"`
-	DatabaseURL string `yaml:"database_url,omitempty"`
+	DB           string `yaml:"database_db,omitempty,enum=postgres|mysql"`
+	Host         string `yaml:"database_host,omitempty"`
+	Port         int    `yaml:"database_port,omitempty"`
+	ExternalAddr string `yaml:"database_external_addr,omitempty"`
+	Name         string `yaml:"database_name,omitempty"`
+	User         string `yaml:"database_user,omitempty"`
+	Password     string `yaml:"database_password,omitempty"`
+	DatabaseURL  string `yaml:"database_url,omitempty"`
 }
 
 func (rc *RedisConfig) Validate() error {
@@ -108,11 +110,25 @@ func (rc *RedisConfig) GetRedisAddr() string {
 	return fmt.Sprintf("%s:%d", rc.Host, rc.Port)
 }
 
+func (rc *RedisConfig) GetRedisExternalAddr() string {
+	if rc.ExternalAddr != "" {
+		return rc.ExternalAddr
+	}
+	return rc.GetRedisAddr()
+}
+
 func (db *DatabaseConfig) GetDatabaseURL() string {
 	if db.DatabaseURL != "" {
 		return db.DatabaseURL
 	}
 	return fmt.Sprintf("%s://%s:%s@%s:%d/%s?sslmode=disable", db.DB, db.User, db.Password, db.Host, db.Port, db.Name)
+}
+
+func (db *DatabaseConfig) GetDatabaseExternalAddr() string {
+	if db.ExternalAddr != "" {
+		return db.ExternalAddr
+	}
+	return fmt.Sprintf("%s:%d", db.Host, db.Port)
 }
 
 func validate(required []string, config any) error {

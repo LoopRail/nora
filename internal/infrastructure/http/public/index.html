@@ -34,7 +34,7 @@
 <body>
   <div class="header">
     <h1>nora indexer</h1>
-    <div class="sub">multi-chain deposit monitor</div>
+    <div class="sub">multi-chain deposit monitor — <span id="network-badge" class="state state-starting">loading...</span></div>
   </div>
   <div id="chains" class="grid"
        hx-get="/api/chains"
@@ -42,5 +42,12 @@
        hx-swap="innerHTML">
     <div class="empty">loading...</div>
   </div>
+  <script>
+    fetch('/health').then(r=>r.json()).then(d=>{
+      var b=document.getElementById('network-badge');
+      b.textContent=d.env+'/'+d.network;
+      b.className='state state-running';
+    });
+  </script>
 </body>
 </html>

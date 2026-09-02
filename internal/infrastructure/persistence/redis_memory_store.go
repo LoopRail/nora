@@ -88,3 +88,16 @@ func (s *RedisBlockStore) Stats(ctx context.Context) (blocks, pendingSets int64,
 
 	return int64(len(blockKeys)), int64(len(pendingKeys)), nil
 }
+
+func (s *RedisBlockStore) ClearChainState(ctx context.Context, chainID int64) error {
+	blockKey := fmt.Sprintf("chain:%d", chainID)
+	pendingKey := fmt.Sprintf("chain:%d:pending", chainID)
+
+	if err := s.redisClient.Del(ctx, blockKey).Err(); err != nil {
+		return fmt.Errorf("del block key: %w", err)
+	}
+	if err := s.redisClient.Del(ctx, pendingKey).Err(); err != nil {
+		return fmt.Errorf("del pending key: %w", err)
+	}
+	return nil
+}

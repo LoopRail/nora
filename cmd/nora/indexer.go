@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/signal"
@@ -24,11 +25,14 @@ import (
 )
 
 func (a *App) newIndexerCmd() *cobra.Command {
+	var reset bool
 	cmd := &cobra.Command{
 		Use:   "indexer",
 		Short: "Run the multi-chain deposit indexer",
 		Run:   a.runIndexer,
 	}
+	cmd.Flags().BoolVar(&reset, "reset", false, "clear all chain state and re-index from scratch")
+	a.indexerReset = &reset
 	return cmd
 }
 
@@ -46,7 +50,7 @@ func (a *App) runIndexer(_ *cobra.Command, _ []string) {
 			logger.SetGlobal(logger.New(logger.Config{
 				Level:   logger.LevelInfo,
 				Writers: []io.Writer{os.Stdout, lokiWriter},
-				JSON:    true,
+				JSON:    a.Config.Indexer.LogJSON,
 			}))
 			defer lokiWriter.Close()
 			logger.Info("loki writer connected", "url", a.Config.Observability.Loki.URL)
@@ -54,6 +58,22 @@ func (a *App) runIndexer(_ *cobra.Command, _ []string) {
 	}
 
 	logger.Info("config loaded", "chains", len(a.Config.Chain.Chains))
+
+	// Log all configured services and their addresses
+	logger.Info("services starting",
+		"health_server", a.Config.Indexer.HealthAddr,
+		"server", fmt.Sprintf("%s:%d", a.Config.Server.Host, a.Config.Server.Port),
+		"redis", a.Config.Storage.Redis.GetRedisExternalAddr(),
+		"database", a.Config.Storage.Database.GetDatabaseExternalAddr(),
+	)
+	for name, chain := range a.Config.Chain.Chains {
+		logger.Info("chain configured",
+			"chain", name,
+			"type", chain.NetworkType,
+			"chain_id", chain.ChainID,
+			"rpc", chain.RPC.HTTP,
+		)
+	}
 
 	// Push Grafana dashboard (auto-generated from chain config)
 	if a.Config.Observability.Grafana.Enabled {
@@ -77,8 +97,19 @@ func (a *App) runIndexer(_ *cobra.Command, _ []string) {
 
 	logger.Info("using redis persistence")
 
+	// Reset chain state if --reset flag is set
+	if a.indexerReset != nil && *a.indexerReset {
+		for name, chain := range a.Config.Chain.Chains {
+			if err := store.ClearChainState(ctx, chain.ChainID); err != nil {
+				logger.Error("failed to clear chain state", "chain", name, "error", err)
+			} else {
+				logger.Info("chain state cleared", "chain", name, "chain_id", chain.ChainID)
+			}
+		}
+	}
+
 	// Health server
-	startHealthServer(&wg, ctx, a.Config.Indexer.HealthAddr, store, status)
+	startHealthServer(&wg, ctx, a.Config.Indexer.HealthAddr, store, status, a.Config.Env.Network, a.Config.Env.Environment)
 
 	// Event processor
 	startEventProcessor(&wg, pub)
@@ -103,11 +134,11 @@ func (a *App) runIndexer(_ *cobra.Command, _ []string) {
 	logger.Info("indexer shutdown complete")
 }
 
-func startHealthServer(wg *sync.WaitGroup, ctx context.Context, addr string, store ports.BlockStore, status *httpsrv.StatusRegistry) {
+func startHealthServer(wg *sync.WaitGroup, ctx context.Context, addr string, store ports.BlockStore, status *httpsrv.StatusRegistry, network, env string) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		h := httpsrv.NewHealthServer(addr, store, status)
+		h := httpsrv.NewHealthServer(addr, store, status, network, env)
 		if err := h.Start(ctx); err != nil {
 			logger.Error("health server exited", "error", err)
 		}

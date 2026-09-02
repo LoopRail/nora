@@ -158,6 +158,16 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) (bool, error
 
 	logger.Info("svm poll: summary", "event", "poll_summary", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "signatures", totalSigs, "detected", totalDetected)
 
+	// Always persist the latest slot to Redis, even if no new transfers were detected
+	if headSlot > s.lastSlot {
+		s.mu.Lock()
+		s.lastSlot = headSlot
+		s.mu.Unlock()
+		if err := s.store.SaveLastBlock(ctx, s.chain.ChainID, headSlot); err != nil {
+			logger.Warn("failed to save slot", "chain_id", s.chain.ChainID, "error", err)
+		}
+	}
+
 	if s.status != nil {
 		s.status.SetScanning(s.chain.ChainID, headSlot, s.lastSlot)
 	}

@@ -18,16 +18,18 @@ import (
 var publicFS embed.FS
 
 type HealthServer struct {
-	addr   string
-	store  ports.BlockStore
-	status *StatusRegistry
-	tmpl   *template.Template
+	addr    string
+	store   ports.BlockStore
+	status  *StatusRegistry
+	tmpl    *template.Template
+	network string
+	env     string
 }
 
-func NewHealthServer(addr string, store ports.BlockStore, status *StatusRegistry) *HealthServer {
+func NewHealthServer(addr string, store ports.BlockStore, status *StatusRegistry, network, env string) *HealthServer {
 	tmplDir, _ := fs.Sub(publicFS, "public/partials")
 	tmpl := template.Must(template.ParseFS(tmplDir, "*.html"))
-	return &HealthServer{addr: addr, store: store, status: status, tmpl: tmpl}
+	return &HealthServer{addr: addr, store: store, status: status, tmpl: tmpl, network: network, env: env}
 }
 
 func (h *HealthServer) Start(ctx context.Context) error {
@@ -58,13 +60,17 @@ func (h *HealthServer) Start(ctx context.Context) error {
 
 func (h *HealthServer) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "network": h.network, "env": h.env})
 }
 
 func (h *HealthServer) handleAPIStatus(w http.ResponseWriter, _ *http.Request) {
-	chains := h.status.All()
+	resp := map[string]any{
+		"network": h.network,
+		"env":     h.env,
+		"chains":  h.status.All(),
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(chains)
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (h *HealthServer) handleChainsHTML(w http.ResponseWriter, _ *http.Request) {

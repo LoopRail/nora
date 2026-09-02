@@ -13,6 +13,7 @@ type BlockStore interface {
 	LoadPending(ctx context.Context, chainID int64) ([]domain.TransferEvent, error)
 	DeletePending(ctx context.Context, chainID int64, txHash string) error
 	Stats(ctx context.Context) (blocks, pendingSets int64, err error)
+	ClearChainState(ctx context.Context, chainID int64) error
 }
 
 type AddressRegistry interface {
