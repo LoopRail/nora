@@ -119,7 +119,7 @@ func (a *App) runIndexer(_ *cobra.Command, _ []string) {
 		chain.Name = name
 		a.Config.Chain.Chains[name] = chain
 		status.Register(name, chain.ChainID, string(chain.NetworkType))
-		startChainIndexer(&wg, ctx, name, chain, registry, pub, store, status)
+		startChainIndexer(&wg, ctx, name, chain, registry, pub, store, status, a.indexerReset != nil && *a.indexerReset)
 
 		if chain.NetworkType == domain.EVM {
 			startConfirmationTracker(&wg, ctx, name, chain, store, pub)
@@ -174,8 +174,8 @@ func startEventProcessor(wg *sync.WaitGroup, pub *pubsub.ChannelPublisher) {
 	}()
 }
 
-func startChainIndexer(wg *sync.WaitGroup, ctx context.Context, name string, chain config.ChainConfig, registry ports.AddressRegistry, pub *pubsub.ChannelPublisher, store ports.BlockStore, status *httpsrv.StatusRegistry) {
-	ci, err := application.NewChainIndexer(ctx, name, chain, registry, pub, store, status)
+func startChainIndexer(wg *sync.WaitGroup, ctx context.Context, name string, chain config.ChainConfig, registry ports.AddressRegistry, pub *pubsub.ChannelPublisher, store ports.BlockStore, status *httpsrv.StatusRegistry, reset bool) {
+	ci, err := application.NewChainIndexer(ctx, name, chain, registry, pub, store, status, reset)
 	if err != nil {
 		logger.Error("failed to create indexer", "chain", name, "error", err)
 		sentry.CaptureTransferError(name, chain.ChainID, err)
