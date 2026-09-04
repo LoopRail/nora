@@ -31,8 +31,10 @@ type SVMListener struct {
 	store   ports.BlockStore
 	status  ports.StatusUpdater
 
-	mu       sync.Mutex
-	seenSigs map[string]struct{}
+	mu        sync.Mutex
+	lastSlot  uint64
+	dirty     bool
+	seenSigs  map[string]struct{}
 }
 
 func NewSVMListener(chain config.ChainConfig, watched ports.AddressRegistry, pub ports.Publisher, store ports.BlockStore, status ports.StatusUpdater, _ bool) *SVMListener {
@@ -46,8 +48,46 @@ func NewSVMListener(chain config.ChainConfig, watched ports.AddressRegistry, pub
 	}
 }
 
+func (s *SVMListener) setLastSlot(slot uint64) {
+	s.mu.Lock()
+	s.lastSlot = slot
+	s.dirty = true
+	s.mu.Unlock()
+}
+
+func (s *SVMListener) getLastSlot() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastSlot
+}
+
+func (s *SVMListener) flushIfDirty(ctx context.Context) {
+	s.mu.Lock()
+	if !s.dirty {
+		s.mu.Unlock()
+		return
+	}
+	slot := s.lastSlot
+	s.dirty = false
+	s.mu.Unlock()
+
+	if err := s.store.SaveLastBlock(ctx, s.chain.ChainID, slot); err != nil {
+		logger.Warn("svm: flush slot failed", "chain_id", s.chain.ChainID, "error", err)
+	}
+}
+
 func (s *SVMListener) Start(ctx context.Context) error {
 	logger.Info("svm listener starting", "event", "listener_init", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "network_type", "svm")
+
+	// Load last slot from Redis once at startup
+	lb, err := s.store.LoadLastBlock(ctx, s.chain.ChainID)
+	if err != nil {
+		logger.Warn("svm: failed to load last slot", "chain", s.chain.Name, "error", err)
+	}
+	if lb > 0 {
+		s.setLastSlot(lb)
+		logger.Info("svm: loaded last slot from redis", "chain", s.chain.Name, "slot", lb)
+	}
 
 	client := rpc.New(s.chain.RPC.HTTP)
 
@@ -57,9 +97,13 @@ func (s *SVMListener) Start(ctx context.Context) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
+	flushTicker := time.NewTicker(flushInterval)
+	defer flushTicker.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
+			s.flushIfDirty(ctx)
 			return nil
 		case <-ticker.C:
 			hasAddrs, err := s.poll(ctx, client)
@@ -77,6 +121,8 @@ func (s *SVMListener) Start(ctx context.Context) error {
 				interval = newInterval
 				ticker.Reset(interval)
 			}
+		case <-flushTicker.C:
+			s.flushIfDirty(ctx)
 		}
 	}
 }
@@ -87,6 +133,13 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) (bool, error
 		return false, fmt.Errorf("usdc mint: %w", err)
 	}
 
+	// Get the actual current slot from the chain, not from signatures
+	slot, err := client.GetSlot(ctx, rpc.CommitmentConfirmed)
+	if err != nil {
+		return false, fmt.Errorf("get slot: %w", err)
+	}
+	headSlot := slot
+
 	limit := 50
 	allSigs, err := client.GetSignaturesForAddressWithOpts(ctx, mint, &rpc.GetSignaturesForAddressOpts{
 		Commitment: rpc.CommitmentConfirmed,
@@ -96,24 +149,15 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) (bool, error
 		return false, fmt.Errorf("get mint signatures: %w", err)
 	}
 
-	logger.Info("svm poll: found transfers on-chain", "event", "transfers_found", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "count", len(allSigs), "mint", mint.String())
+	logger.Info("svm poll: found transfers on-chain", "event", "transfers_found", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "count", len(allSigs), "mint", mint.String(), "head_slot", headSlot)
 
-	var headSlot uint64
-	if len(allSigs) > 0 {
-		headSlot = allSigs[0].Slot
-	}
-
-	lastSlot, err := s.store.LoadLastBlock(ctx, s.chain.ChainID)
-	if err != nil {
-		logger.Warn("failed to load last slot", "event", "slot_load_error", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "error", err)
-	}
+	lastSlot := s.getLastSlot()
 
 	if lastSlot == 0 && headSlot > 0 {
-		lastSlot = headSlot
-		if err := s.store.SaveLastBlock(ctx, s.chain.ChainID, headSlot); err != nil {
-			logger.Warn("failed to save initial slot", "chain_id", s.chain.ChainID, "error", err)
-		}
+		s.setLastSlot(headSlot)
+		_ = s.store.SaveLastBlock(ctx, s.chain.ChainID, headSlot)
 		logger.Info("svm: initialized", "event", "slot_init", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "slot", headSlot)
+		lastSlot = headSlot
 	}
 
 	addrs, err := s.watched.ListAddresses(ctx, s.chain.ChainID)
@@ -141,7 +185,7 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) (bool, error
 
 		ata := getAssociatedTokenAddress(mint, owner)
 
-		sigs, detected, err := s.pollATA(ctx, client, ata, owner, lastSlot)
+		sigs, detected, err := s.pollATA(ctx, client, ata, owner)
 		if err != nil {
 			logger.Warn("poll ATA failed", "event", "ata_poll_error", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "ata", ata.String(), "error", err)
 			continue
@@ -150,16 +194,13 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) (bool, error
 		totalDetected += detected
 	}
 
-	// Reload lastSlot in case pollATA updated it
-	lastSlot, _ = s.store.LoadLastBlock(ctx, s.chain.ChainID)
+	lastSlot = s.getLastSlot()
 
 	logger.Info("svm poll: summary", "event", "poll_summary", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "signatures", totalSigs, "detected", totalDetected)
 
-	// Always persist the latest slot to Redis
+	// Always persist the latest slot
 	if headSlot > lastSlot {
-		if err := s.store.SaveLastBlock(ctx, s.chain.ChainID, headSlot); err != nil {
-			logger.Warn("failed to save slot", "chain_id", s.chain.ChainID, "error", err)
-		}
+		s.setLastSlot(headSlot)
 		lastSlot = headSlot
 	}
 
@@ -170,7 +211,7 @@ func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) (bool, error
 	return true, nil
 }
 
-func (s *SVMListener) pollATA(ctx context.Context, client *rpc.Client, ata solana.PublicKey, owner solana.PublicKey, lastSlot uint64) (int, int, error) {
+func (s *SVMListener) pollATA(ctx context.Context, client *rpc.Client, ata solana.PublicKey, owner solana.PublicKey) (int, int, error) {
 	limit := 20
 
 	sigs, err := client.GetSignaturesForAddressWithOpts(ctx, ata, &rpc.GetSignaturesForAddressOpts{
@@ -180,6 +221,8 @@ func (s *SVMListener) pollATA(ctx context.Context, client *rpc.Client, ata solan
 	if err != nil {
 		return 0, 0, fmt.Errorf("get signatures: %w", err)
 	}
+
+	lastSlot := s.getLastSlot()
 
 	var detected int
 	var newestSlot uint64
@@ -235,9 +278,7 @@ func (s *SVMListener) pollATA(ctx context.Context, client *rpc.Client, ata solan
 	}
 
 	if newestSlot > lastSlot {
-		if err := s.store.SaveLastBlock(ctx, s.chain.ChainID, newestSlot); err != nil {
-			logger.Warn("failed to save last slot", "chain_id", s.chain.ChainID, "error", err)
-		}
+		s.setLastSlot(newestSlot)
 	}
 
 	return len(sigs), detected, nil

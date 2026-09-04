@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ethereum/go-ethereum"
@@ -22,12 +23,18 @@ import (
 
 var transferTopic = crypto.Keccak256Hash([]byte("Transfer(address,address,uint256)"))
 
+const flushInterval = 30 * time.Second
+
 type EVMListener struct {
 	chain   config.ChainConfig
 	watched ports.AddressRegistry
 	pub     ports.Publisher
 	store   ports.BlockStore
 	status  ports.StatusUpdater
+
+	mu        sync.Mutex
+	lastBlock uint64
+	dirty     bool
 }
 
 func NewEVMListener(chain config.ChainConfig, watched ports.AddressRegistry, pub ports.Publisher, store ports.BlockStore, status ports.StatusUpdater, _ bool) *EVMListener {
@@ -40,7 +47,45 @@ func NewEVMListener(chain config.ChainConfig, watched ports.AddressRegistry, pub
 	}
 }
 
+func (e *EVMListener) setLastBlock(block uint64) {
+	e.mu.Lock()
+	e.lastBlock = block
+	e.dirty = true
+	e.mu.Unlock()
+}
+
+func (e *EVMListener) getLastBlock() uint64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.lastBlock
+}
+
+func (e *EVMListener) flushIfDirty(ctx context.Context) {
+	e.mu.Lock()
+	if !e.dirty {
+		e.mu.Unlock()
+		return
+	}
+	block := e.lastBlock
+	e.dirty = false
+	e.mu.Unlock()
+
+	if err := e.store.SaveLastBlock(ctx, e.chain.ChainID, block); err != nil {
+		logger.Warn("evm: flush block failed", "chain_id", e.chain.ChainID, "error", err)
+	}
+}
+
 func (e *EVMListener) Start(ctx context.Context) error {
+	// Load last block from Redis once at startup
+	lb, err := e.store.LoadLastBlock(ctx, e.chain.ChainID)
+	if err != nil {
+		logger.Warn("evm: failed to load last block", "chain", e.chain.Name, "error", err)
+	}
+	if lb > 0 {
+		e.setLastBlock(lb)
+		logger.Info("evm: loaded last block from redis", "chain", e.chain.Name, "block", lb)
+	}
+
 	return e.startWSWithReconnect(ctx)
 }
 
@@ -102,17 +147,13 @@ func (e *EVMListener) runWS(ctx context.Context, httpClient *ethclient.Client, w
 		return fmt.Errorf("head block: %w", err)
 	}
 
-	lastBlock, err := e.store.LoadLastBlock(ctx, e.chain.ChainID)
-	if err != nil {
-		logger.Warn("failed to load last block", "chain", e.chain.Name, "error", err)
-	}
+	lastBlock := e.getLastBlock()
 
 	if lastBlock == 0 {
-		lastBlock = head
-		if err := e.store.SaveLastBlock(ctx, e.chain.ChainID, head); err != nil {
-			logger.Warn("failed to save initial block", "chain_id", e.chain.ChainID, "error", err)
-		}
+		e.setLastBlock(head)
+		_ = e.store.SaveLastBlock(ctx, e.chain.ChainID, head)
 		logger.Info("evm: initialized", "event", "poll_init", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "block", head)
+		lastBlock = head
 	}
 
 	if lastBlock < head {
@@ -133,22 +174,29 @@ func (e *EVMListener) runWS(ctx context.Context, httpClient *ethclient.Client, w
 	logger.Info("evm: ws subscribed", "event", "ws_subscribed", "chain", e.chain.Name, "chain_id", e.chain.ChainID)
 
 	if e.status != nil {
-		e.status.SetScanning(e.chain.ChainID, head, lastBlock)
+		e.status.SetScanning(e.chain.ChainID, head, e.getLastBlock())
 	}
 
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 
+	flushTicker := time.NewTicker(flushInterval)
+	defer flushTicker.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
+			e.flushIfDirty(ctx)
 			return nil
 		case err := <-sub.Err():
+			e.flushIfDirty(ctx)
 			return fmt.Errorf("ws error: %w", err)
 		case l := <-logCh:
 			e.handleLog(ctx, l)
 		case <-ticker.C:
 			e.gapFillTick(ctx, httpClient)
+		case <-flushTicker.C:
+			e.flushIfDirty(ctx)
 		}
 	}
 }
@@ -159,12 +207,18 @@ func (e *EVMListener) runPollLoop(ctx context.Context, client *ethclient.Client)
 	ticker := time.NewTicker(consts.EVMPollInterval)
 	defer ticker.Stop()
 
+	flushTicker := time.NewTicker(flushInterval)
+	defer flushTicker.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
+			e.flushIfDirty(ctx)
 			return nil
 		case <-ticker.C:
 			e.gapFillTick(ctx, client)
+		case <-flushTicker.C:
+			e.flushIfDirty(ctx)
 		}
 	}
 }
@@ -176,11 +230,7 @@ func (e *EVMListener) gapFillTick(ctx context.Context, client *ethclient.Client)
 		return
 	}
 
-	last, err := e.store.LoadLastBlock(ctx, e.chain.ChainID)
-	if err != nil {
-		logger.Warn("evm: load last block failed", "chain", e.chain.Name, "error", err)
-		return
-	}
+	last := e.getLastBlock()
 
 	if last >= head {
 		return
@@ -217,7 +267,7 @@ func (e *EVMListener) fillGap(ctx context.Context, client *ethclient.Client, fro
 			errStr := err.Error()
 			if strings.Contains(errStr, "403") || strings.Contains(errStr, "Archive") {
 				logger.Warn("evm: archive limit reached, skipping to head", "event", "archive_skip", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "from", start, "to", to)
-				_ = e.store.SaveLastBlock(ctx, e.chain.ChainID, to)
+				e.setLastBlock(to)
 				return nil
 			}
 			return fmt.Errorf("filter logs %d-%d: %w", start, end, err)
@@ -227,15 +277,12 @@ func (e *EVMListener) fillGap(ctx context.Context, client *ethclient.Client, fro
 			e.handleLog(ctx, l)
 		}
 
-		if err := e.store.SaveLastBlock(ctx, e.chain.ChainID, end); err != nil {
-			logger.Warn("evm: save block failed", "chain_id", e.chain.ChainID, "error", err)
-		}
+		e.setLastBlock(end)
 	}
 
 	if e.status != nil {
 		if head, err := client.BlockNumber(ctx); err == nil {
-			last, _ := e.store.LoadLastBlock(ctx, e.chain.ChainID)
-			e.status.SetScanning(e.chain.ChainID, head, last)
+			e.status.SetScanning(e.chain.ChainID, head, e.getLastBlock())
 		}
 	}
 
@@ -291,7 +338,9 @@ func (e *EVMListener) handleLog(ctx context.Context, l ethtypes.Log) {
 		logger.Error("publish failed", "event", "publish_error", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "tx", event.TxHash, "error", err)
 	}
 
-	_ = e.store.SaveLastBlock(ctx, e.chain.ChainID, l.BlockNumber)
+	if l.BlockNumber > e.getLastBlock() {
+		e.setLastBlock(l.BlockNumber)
+	}
 }
 
 func (e *EVMListener) tokenAddresses() []common.Address {
