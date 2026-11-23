@@ -33,12 +33,27 @@ type fakeStore struct {
 	mu      sync.Mutex
 	pending []domain.TransferEvent
 	saved   uint64
+	loaded  uint64
 }
 
-func (f *fakeStore) LoadLastBlock(context.Context, int64) (uint64, error) { return 0, nil }
+func (f *fakeStore) LoadLastBlock(context.Context, int64) (uint64, error) { return f.loaded, nil }
 func (f *fakeStore) SaveLastBlock(_ context.Context, _ int64, b uint64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.saved = b
 	return nil
+}
+
+func (f *fakeStore) savedBlock() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.saved
+}
+
+func (f *fakeStore) pendingCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.pending)
 }
 func (f *fakeStore) SavePending(_ context.Context, _ int64, e domain.TransferEvent) error {
 	f.mu.Lock()
@@ -53,11 +68,28 @@ func (f *fakeStore) DeletePending(context.Context, int64, string, uint) error { 
 func (f *fakeStore) Stats(context.Context) (int64, int64, error)              { return 0, 0, nil }
 func (f *fakeStore) ClearChainState(context.Context, int64) error             { return nil }
 
-type fakePub struct{ events []domain.TransferEvent }
+type fakePub struct {
+	mu     sync.Mutex
+	events []domain.TransferEvent
+}
 
 func (f *fakePub) Publish(_ context.Context, e domain.TransferEvent) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.events = append(f.events, e)
 	return nil
+}
+
+func (f *fakePub) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.events)
+}
+
+func (f *fakePub) first() domain.TransferEvent {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.events[0]
 }
 
 const (

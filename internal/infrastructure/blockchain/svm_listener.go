@@ -30,13 +30,19 @@ var confirmationStatusFinalized = rpc.ConfirmationStatusType("finalized")
 // to avoid refetching transactions; correctness comes from slot tracking.
 const maxSeenSigs = 10000
 
-const (
+// Intervals are variables so tests can shrink them.
+var (
 	// svmReconcileInterval is how often WS subscriptions are synced with the
 	// watched-address set.
 	svmReconcileInterval = 15 * time.Second
 	// svmCatchUpInterval is how often a WS-mode listener re-scans signatures
 	// to cover missed messages, failed fetches and reconnect gaps.
 	svmCatchUpInterval = 30 * time.Second
+	// rpcRetryBackoff is the base delay between rate-limited fetch retries.
+	rpcRetryBackoff = 500 * time.Millisecond
+)
+
+const (
 	// maxRetryAttempts bounds how often a failed WS fetch is retried.
 	maxRetryAttempts = 10
 	// sigPageSize / maxSigPages bound one catch-up scan of a token account.
@@ -153,7 +159,7 @@ func (s *SVMListener) Start(ctx context.Context) error {
 }
 
 func (s *SVMListener) startWSWithReconnect(ctx context.Context, wsRPC string) error {
-	backoff := time.Second
+	backoff := wsInitialBackoff
 	const maxBackoff = 30 * time.Second
 
 	for {
@@ -169,7 +175,7 @@ func (s *SVMListener) startWSWithReconnect(ctx context.Context, wsRPC string) er
 			return nil
 		}
 		if time.Since(started) > wsHealthyAfter {
-			backoff = time.Second
+			backoff = wsInitialBackoff
 		}
 
 		logger.Warn("svm: ws disconnected, reconnecting", "event", "ws_disconnect", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "error", err)
@@ -326,12 +332,7 @@ func pumpLogs(ctx context.Context, sub *ws.LogSubscription, out chan<- *ws.LogRe
 
 // scan runs one signature scan and reports problems without failing the caller.
 func (s *SVMListener) scan(ctx context.Context, client *rpc.Client) {
-	if _, err := s.poll(ctx, client); err != nil && ctx.Err() == nil {
-		logger.Error("svm scan failed", "event", "poll_error", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "error", err)
-		if s.status != nil {
-			s.status.SetError(s.chain.ChainID, err.Error())
-		}
-	}
+	_, _ = s.pollAndReport(ctx, client)
 }
 
 func (s *SVMListener) handleWSLog(ctx context.Context, client *rpc.Client, logResult *ws.LogResult, mint solana.PublicKey, atas map[string]string) {
@@ -471,7 +472,7 @@ func (s *SVMListener) fetchParsed(ctx context.Context, client *rpc.Client, sig s
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
-			case <-time.After(time.Duration(500*(1<<uint(attempt-1))) * time.Millisecond):
+			case <-time.After(rpcRetryBackoff * time.Duration(1<<uint(attempt-1))):
 			}
 		}
 		parsed, err := client.GetParsedTransaction(ctx, sig, &rpc.GetParsedTransactionOpts{
@@ -601,19 +602,19 @@ func (s *SVMListener) runPollLoop(ctx context.Context) error {
 	flushTicker := time.NewTicker(flushInterval)
 	defer flushTicker.Stop()
 
+	// Scan once right away rather than waiting a full idle interval.
+	if hasAddrs, _ := s.pollAndReport(ctx, client); hasAddrs {
+		interval = activeInterval
+		ticker.Reset(interval)
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
 			s.flushIfDirty(ctx)
 			return nil
 		case <-ticker.C:
-			hasAddrs, err := s.poll(ctx, client)
-			if err != nil {
-				logger.Error("svm poll failed", "event", "poll_error", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "error", err)
-				if s.status != nil {
-					s.status.SetError(s.chain.ChainID, err.Error())
-				}
-			}
+			hasAddrs, _ := s.pollAndReport(ctx, client)
 			newInterval := idleInterval
 			if hasAddrs {
 				newInterval = activeInterval
@@ -631,6 +632,18 @@ func (s *SVMListener) runPollLoop(ctx context.Context) error {
 // poll runs one signature scan over all watched token accounts and advances
 // the persisted slot cursor if everything succeeded. It reports whether any
 // addresses are being watched.
+// pollAndReport runs one scan, logging and recording any error.
+func (s *SVMListener) pollAndReport(ctx context.Context, client *rpc.Client) (bool, error) {
+	hasAddrs, err := s.poll(ctx, client)
+	if err != nil && ctx.Err() == nil {
+		logger.Error("svm poll failed", "event", "poll_error", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "error", err)
+		if s.status != nil {
+			s.status.SetError(s.chain.ChainID, err.Error())
+		}
+	}
+	return hasAddrs, err
+}
+
 func (s *SVMListener) poll(ctx context.Context, client *rpc.Client) (bool, error) {
 	mint, err := s.usdcMint()
 	if err != nil {

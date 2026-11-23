@@ -26,7 +26,11 @@ var transferTopic = crypto.Keccak256Hash([]byte("Transfer(address,address,uint25
 const flushInterval = 30 * time.Second
 
 // wsHealthyAfter is how long a WS connection must last to reset the reconnect backoff.
-const wsHealthyAfter = time.Minute
+// wsInitialBackoff is the first reconnect delay; both are variables so tests can shrink them.
+var (
+	wsHealthyAfter   = time.Minute
+	wsInitialBackoff = time.Second
+)
 
 type EVMListener struct {
 	chain   config.ChainConfig
@@ -111,7 +115,7 @@ func (e *EVMListener) startWSWithReconnect(ctx context.Context) error {
 		return e.runPollLoop(ctx, httpClient)
 	}
 
-	backoff := time.Second
+	backoff := wsInitialBackoff
 	const maxBackoff = 30 * time.Second
 
 	for {
@@ -127,7 +131,7 @@ func (e *EVMListener) startWSWithReconnect(ctx context.Context) error {
 			return nil
 		}
 		if time.Since(started) > wsHealthyAfter {
-			backoff = time.Second
+			backoff = wsInitialBackoff
 		}
 
 		logger.Warn("evm: ws disconnected, reconnecting", "event", "ws_disconnect", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "error", err)
@@ -234,6 +238,9 @@ func (e *EVMListener) runPollLoop(ctx context.Context, client *ethclient.Client)
 	flushTicker := time.NewTicker(flushInterval)
 	defer flushTicker.Stop()
 
+	// Scan once right away rather than waiting a full poll interval.
+	e.gapFillTick(ctx, client)
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -255,6 +262,18 @@ func (e *EVMListener) gapFillTick(ctx context.Context, client *ethclient.Client)
 	}
 
 	last := e.getLastBlock()
+
+	// A fresh listener starts at the chain head rather than backfilling the
+	// whole history from block 1.
+	if last == 0 {
+		e.setLastBlock(head)
+		e.flushIfDirty(ctx)
+		logger.Info("evm: initialized", "event", "poll_init", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "block", head)
+		if e.status != nil {
+			e.status.SetScanning(e.chain.ChainID, head, head)
+		}
+		return
+	}
 
 	if last >= head {
 		return

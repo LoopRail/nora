@@ -23,6 +23,7 @@ type evmMock struct {
 	calls  []getLogsCall
 	logs   func(call getLogsCall) ([]any, error)
 	client *ethclient.Client
+	url    string
 }
 
 func newEVMMock(t *testing.T, head uint64, logs func(getLogsCall) ([]any, error)) *evmMock {
@@ -69,6 +70,7 @@ func newEVMMock(t *testing.T, head uint64, logs func(getLogsCall) ([]any, error)
 	}
 	t.Cleanup(c.Close)
 	m.client = c
+	m.url = srv.URL
 	return m
 }
 
@@ -204,5 +206,24 @@ func TestEVMFillGap_CancelledContextStops(t *testing.T) {
 	}
 	if len(m.getLogsCalls()) != 0 {
 		t.Error("made RPC calls after cancel")
+	}
+}
+
+// Without a persisted cursor a poll-mode listener must start at head instead of
+// scanning the chain's entire history.
+func TestEVMGapFillTick_FreshListenerStartsAtHeadWithoutBackfill(t *testing.T) {
+	l, st, _ := newTestEVM(&fakeRegistry{})
+	m := newEVMMock(t, 20_000_000, func(getLogsCall) ([]any, error) { return []any{}, nil })
+
+	l.gapFillTick(context.Background(), m.client)
+
+	if got := l.getLastBlock(); got != 20_000_000 {
+		t.Errorf("cursor = %d, want head", got)
+	}
+	if st.savedBlock() != 20_000_000 {
+		t.Errorf("persisted = %d", st.savedBlock())
+	}
+	if n := len(m.getLogsCalls()); n != 0 {
+		t.Errorf("backfilled %d chunks from genesis", n)
 	}
 }
