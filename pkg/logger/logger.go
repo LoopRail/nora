@@ -88,8 +88,8 @@ func New(cfg Config) *Logger {
 }
 
 type colorHandler struct {
-	mu      sync.Mutex
-	w       io.Writer
+	mu       sync.Mutex
+	w        io.Writer
 	minLevel slog.Level
 }
 

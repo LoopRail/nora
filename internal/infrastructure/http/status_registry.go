@@ -6,16 +6,16 @@ import (
 )
 
 type ChainStatus struct {
-	Name        string    `json:"name"`
-	ChainID     int64     `json:"chain_id"`
-	NetworkType string    `json:"network_type"`
-	State       string    `json:"state"`
-	HeadBlock   uint64    `json:"head_block"`
-	LastBlock   uint64    `json:"last_block"`
-	BlocksBehind uint64   `json:"blocks_behind"`
-	SyncStatus  string    `json:"sync_status"`
-	Error       string    `json:"error,omitempty"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Name         string    `json:"name"`
+	ChainID      int64     `json:"chain_id"`
+	NetworkType  string    `json:"network_type"`
+	State        string    `json:"state"`
+	HeadBlock    uint64    `json:"head_block"`
+	LastBlock    uint64    `json:"last_block"`
+	BlocksBehind uint64    `json:"blocks_behind"`
+	SyncStatus   string    `json:"sync_status"`
+	Error        string    `json:"error,omitempty"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 type StatusRegistry struct {

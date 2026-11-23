@@ -16,9 +16,9 @@ import (
 // ---------------------------------------------------------------------------
 
 type App struct {
-	configFile  string
-	Config      *config.AppConfig
-	redisClient *redis.Client
+	configFile   string
+	Config       *config.AppConfig
+	redisClient  *redis.Client
 	indexerReset *bool
 }
 

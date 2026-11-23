@@ -30,8 +30,8 @@ type pushRequest struct {
 }
 
 type stream struct {
-	Stream  map[string]string `json:"stream"`
-	Values  [][]string        `json:"values"`
+	Stream map[string]string `json:"stream"`
+	Values [][]string        `json:"values"`
 }
 
 func NewWriter(url, jobName string) *Writer {
@@ -42,9 +42,9 @@ func NewWriter(url, jobName string) *Writer {
 	hostname, _ := os.Hostname()
 
 	w := &Writer{
-		url:    strings.TrimRight(url, "/"),
-		labels: fmt.Sprintf(`{"job":"%s","hostname":"%s"}`, jobName, hostname),
-		client: &http.Client{Timeout: 5 * time.Second},
+		url:       strings.TrimRight(url, "/"),
+		labels:    fmt.Sprintf(`{"job":"%s","hostname":"%s"}`, jobName, hostname),
+		client:    &http.Client{Timeout: 5 * time.Second},
 		flushDone: make(chan struct{}),
 	}
 

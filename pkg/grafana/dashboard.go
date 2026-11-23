@@ -123,9 +123,9 @@ func buildDashboard(chains map[string]config.ChainConfig) map[string]any {
 		})
 	}
 	panels = append(panels, map[string]any{
-		"title":   "Poll Scan Rate (per chain)",
-		"type":    "timeseries",
-		"gridPos": map[string]any{"h": 6, "w": 12, "x": 0, "y": y},
+		"title":      "Poll Scan Rate (per chain)",
+		"type":       "timeseries",
+		"gridPos":    map[string]any{"h": 6, "w": 12, "x": 0, "y": y},
 		"datasource": map[string]any{"type": "loki", "uid": "loki"},
 		"targets":    scanTargets,
 		"fieldConfig": map[string]any{
@@ -144,9 +144,9 @@ func buildDashboard(chains map[string]config.ChainConfig) map[string]any {
 		})
 	}
 	panels = append(panels, map[string]any{
-		"title":   "Transfer Rate (per chain)",
-		"type":    "timeseries",
-		"gridPos": map[string]any{"h": 6, "w": 12, "x": 12, "y": y},
+		"title":      "Transfer Rate (per chain)",
+		"type":       "timeseries",
+		"gridPos":    map[string]any{"h": 6, "w": 12, "x": 12, "y": y},
 		"datasource": map[string]any{"type": "loki", "uid": "loki"},
 		"targets":    transferTargets,
 		"fieldConfig": map[string]any{
@@ -157,17 +157,17 @@ func buildDashboard(chains map[string]config.ChainConfig) map[string]any {
 
 	return map[string]any{
 		"dashboard": map[string]any{
-			"uid":             "nora-indexer",
-			"title":           "Nora Indexer",
-			"tags":            []string{"nora", "indexer"},
-			"schemaVersion":   39,
-			"editable":        true,
-			"graphTooltip":    1,
-			"refresh":         "5s",
-			"panels":          panels,
-			"time":            map[string]any{"from": "now-1h", "to": "now"},
-			"templating":      map[string]any{"list": []any{}},
-			"annotations":     map[string]any{"list": []any{}},
+			"uid":           "nora-indexer",
+			"title":         "Nora Indexer",
+			"tags":          []string{"nora", "indexer"},
+			"schemaVersion": 39,
+			"editable":      true,
+			"graphTooltip":  1,
+			"refresh":       "5s",
+			"panels":        panels,
+			"time":          map[string]any{"from": "now-1h", "to": "now"},
+			"templating":    map[string]any{"list": []any{}},
+			"annotations":   map[string]any{"list": []any{}},
 		},
 		"overwrite": true,
 	}
@@ -175,11 +175,11 @@ func buildDashboard(chains map[string]config.ChainConfig) map[string]any {
 
 func logPanel(title, expr string, x, y, w, h int) map[string]any {
 	return map[string]any{
-		"title":   title,
-		"type":    "logs",
-		"gridPos": map[string]any{"h": h, "w": w, "x": x, "y": y},
+		"title":      title,
+		"type":       "logs",
+		"gridPos":    map[string]any{"h": h, "w": w, "x": x, "y": y},
 		"datasource": map[string]any{"type": "loki", "uid": "loki"},
-		"targets": []map[string]any{{"refId": "A", "expr": expr}},
+		"targets":    []map[string]any{{"refId": "A", "expr": expr}},
 		"options": map[string]any{
 			"showTime": true, "showLabels": true, "wrapLogMessage": true,
 			"enableLogDetails": true, "sortOrder": "Descending", "dedupStrategy": "none",

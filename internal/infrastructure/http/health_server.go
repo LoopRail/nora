@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/LoopRail/nora/pkg/logger"
 	"github.com/LoopRail/nora/internal/ports"
+	"github.com/LoopRail/nora/pkg/logger"
 )
 
 //go:embed public
