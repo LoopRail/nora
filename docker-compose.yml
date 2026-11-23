@@ -38,6 +38,32 @@ services:
       retries: 5
 
   # ---------------------------------------------------------------------------
+  # Vault - LOCAL DEVELOPMENT ONLY.
+  # Dev mode: in-memory, auto-unsealed, root token below. Everything is lost on
+  # restart. Production should point VAULT_ADDRESS at a real Vault instead.
+  #   docker compose --profile vault up -d vault
+  #   ./scripts/vault-seed.sh --generate
+  #   VAULT_ENABLED=true VAULT_TOKEN=dev-root-token VAULT_ADDRESS=http://localhost:8200 \
+  #     go run ./cmd/nora wallet address
+  # ---------------------------------------------------------------------------
+  vault:
+    profiles: ["vault"]
+    image: hashicorp/vault:1.17
+    cap_add:
+      - IPC_LOCK
+    environment:
+      VAULT_ADDR: http://127.0.0.1:8200
+      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_TOKEN:-dev-root-token}
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+    ports:
+      - "${VAULT_PORT:-8200}:8200"
+    healthcheck:
+      test: ["CMD", "vault", "status"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ---------------------------------------------------------------------------
   # Nora Indexer
   # ---------------------------------------------------------------------------
   indexer:
@@ -60,6 +86,15 @@ services:
       DATABASE_NAME: ${DATABASE_NAME:-nora}
       DATABASE_USER: ${DATABASE_USER:-nora}
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:-nora}
+      # Vault (see storage.vault / wallet.master in the config). Off by default.
+      VAULT_ENABLED: ${VAULT_ENABLED:-false}
+      VAULT_ADDRESS: ${VAULT_ADDRESS:-http://vault:8200}
+      VAULT_TOKEN: ${VAULT_TOKEN:-}
+      VAULT_MOUNT: ${VAULT_MOUNT:-secret}
+      VAULT_NAMESPACE: ${VAULT_NAMESPACE:-}
+      VAULT_ROLE_ID: ${VAULT_ROLE_ID:-}
+      VAULT_SECRET_ID: ${VAULT_SECRET_ID:-}
+      MASTER_WALLET_SECRET_PATH: ${MASTER_WALLET_SECRET_PATH:-nora/master-wallet}
     depends_on:
       postgres:
         condition: service_healthy
@@ -85,6 +120,15 @@ services:
       DATABASE_USER: ${DATABASE_USER:-nora}
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:-nora}
       INDEXER_LOG_LEVEL: "debug"
+      # Vault (see storage.vault / wallet.master in the config). Off by default.
+      VAULT_ENABLED: ${VAULT_ENABLED:-false}
+      VAULT_ADDRESS: ${VAULT_ADDRESS:-http://vault:8200}
+      VAULT_TOKEN: ${VAULT_TOKEN:-}
+      VAULT_MOUNT: ${VAULT_MOUNT:-secret}
+      VAULT_NAMESPACE: ${VAULT_NAMESPACE:-}
+      VAULT_ROLE_ID: ${VAULT_ROLE_ID:-}
+      VAULT_SECRET_ID: ${VAULT_SECRET_ID:-}
+      MASTER_WALLET_SECRET_PATH: ${MASTER_WALLET_SECRET_PATH:-nora/master-wallet}
     volumes:
       - .:/app
       - /app/tmp

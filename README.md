@@ -128,6 +128,84 @@ docker compose exec redis redis-cli SADD watched:800000000 "YOUR_SOLANA_ADDRESS"
 docker compose exec redis redis-cli SADD watched:800000100 "GYOUR_DEPOSIT_ACCOUNT"
 ```
 
+## Vault and the master wallet
+
+The master wallet's private key is never in the repo, the config or the image;
+it is read from HashiCorp Vault at runtime. Nothing about the Vault is
+hardcoded: you point nora at *your* Vault and tell it *where* the secret is.
+
+```yaml
+storage:
+  vault:                       # any Vault (KV v1 or v2), env-substituted in config/*.yaml
+    enabled: true
+    address: https://vault.example.com:8200
+    mount_path: secret         # secrets engine mount
+    kv_version: 2
+    namespace: ""              # Vault Enterprise / HCP
+    ca_cert: ""                # PEM bundle for a private CA
+    timeout_seconds: 10
+    token: ...                 # EITHER a token ...
+    approle: {role_id: ..., secret_id: ...}   # ... OR an AppRole (re-logs in when the token expires)
+
+wallet:
+  master:
+    secret_path: nora/master-wallet   # relative to mount_path
+    private_key_field: private_key    # field holding the hex key
+    mnemonic_field: ""                # optional: also load an HD mnemonic from the same secret
+```
+
+These are all locations and settings, not secrets (the tokens come from the
+environment: `VAULT_TOKEN`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`, ...).
+
+```bash
+docker compose --profile vault up -d vault   # local dev Vault (in-memory, root token dev-root-token)
+export VAULT_ADDRESS=http://localhost:8200 VAULT_TOKEN=dev-root-token VAULT_ENABLED=true
+./scripts/vault-seed.sh --generate           # or pipe a real key in; it is never put on argv
+go run ./cmd/nora wallet address             # prints the pool wallet address, nothing else
+```
+
+`nora wallet address` is the quick check that Vault access and the secret's
+location are right. It needs Vault but not Redis, prints only the address on
+stdout (logs go to stderr), and never prints the key.
+
+RPC URLs can also reference secrets, e.g. `http: "https://rpc.example/v2/vault:rpc/base#key"`
+(`vault:path#field`, or shorthand `vault:secret/field`; field defaults to `value`).
+
+### Reusing the vault package in another repo
+
+`pkg/vault` imports nothing from nora. Embed its config in yours, accept the
+small `Reader` interface, and use `vault.NewMemory` in tests:
+
+```go
+type Config struct {
+    Vault vault.Config `yaml:"vault"` // same fields as above
+}
+
+client, err := vault.New(ctx, cfg.Vault)   // validates, logs in (AppRole), applies TLS/namespace/timeout
+if err != nil { ... }
+
+func loadDBPassword(ctx context.Context, r vault.Reader) (string, error) {
+    return r.GetSecretValue(ctx, "app/db", "password")
+}
+
+// tests
+r := vault.NewMemory(map[string]map[string]any{"app/db": {"password": "hunter2"}})
+```
+
+Errors are typed (`vault.ErrNotFound`, `vault.ErrKeyNotFound`) and never contain
+secret values; `vault.Config` redacts its credentials when printed.
+`vault.ResolveRefs(ctx, reader, "...vault:path#field...")` expands references in
+any string.
+
+### Heads-up: HD derivation path
+
+`wallet.HD` derives deposit addresses with an *unhardened* coin type
+(`m/44'/60/0'/0/N`, and `501` unhardened for Solana), unlike the hardened
+`m/44'/60'/0'/0/N` that MetaMask, Ledger and Phantom use. The same mnemonic
+therefore gives different addresses there. This is pinned by
+`TestHDDerivation_PinnedCurrentAddresses`; do not change the path without a
+migration, or already-issued deposit addresses stop being derivable.
+
 ## Dashboard
 
 Visit `localhost:9090` for the HTMX status dashboard showing:
