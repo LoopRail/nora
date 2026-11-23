@@ -16,6 +16,7 @@ import (
 
 type fakeRegistry struct {
 	addrs map[string]bool
+	list  []string
 	err   error
 }
 
@@ -24,7 +25,9 @@ func (f *fakeRegistry) RemoveAddress(context.Context, int64, string) error { ret
 func (f *fakeRegistry) HasAddress(_ context.Context, _ int64, a string) (bool, error) {
 	return f.addrs[a], f.err
 }
-func (f *fakeRegistry) ListAddresses(context.Context, int64) ([]string, error) { return nil, f.err }
+func (f *fakeRegistry) ListAddresses(context.Context, int64) ([]string, error) {
+	return f.list, f.err
+}
 
 type fakeStore struct {
 	mu      sync.Mutex
