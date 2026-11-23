@@ -17,13 +17,16 @@ import (
 	"github.com/LoopRail/nora/internal/consts"
 	"github.com/LoopRail/nora/internal/domain"
 	"github.com/LoopRail/nora/internal/infrastructure/config"
-	"github.com/LoopRail/nora/pkg/logger"
 	"github.com/LoopRail/nora/internal/ports"
+	"github.com/LoopRail/nora/pkg/logger"
 )
 
 var transferTopic = crypto.Keccak256Hash([]byte("Transfer(address,address,uint256)"))
 
 const flushInterval = 30 * time.Second
+
+// wsHealthyAfter is how long a WS connection must last to reset the reconnect backoff.
+const wsHealthyAfter = time.Minute
 
 type EVMListener struct {
 	chain   config.ChainConfig
@@ -70,7 +73,13 @@ func (e *EVMListener) flushIfDirty(ctx context.Context) {
 	e.dirty = false
 	e.mu.Unlock()
 
-	if err := e.store.SaveLastBlock(ctx, e.chain.ChainID, block); err != nil {
+	// ctx is usually already cancelled on the shutdown flush, so detach it.
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := e.store.SaveLastBlock(saveCtx, e.chain.ChainID, block); err != nil {
+		e.mu.Lock()
+		e.dirty = true
+		e.mu.Unlock()
 		logger.Warn("evm: flush block failed", "chain_id", e.chain.ChainID, "error", err)
 	}
 }
@@ -112,9 +121,13 @@ func (e *EVMListener) startWSWithReconnect(ctx context.Context) error {
 
 		logger.Info("evm: connecting ws", "event", "ws_connecting", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "rpc", wsRPC)
 
+		started := time.Now()
 		err := e.runWS(ctx, httpClient, wsRPC)
 		if ctx.Err() != nil {
 			return nil
+		}
+		if time.Since(started) > wsHealthyAfter {
+			backoff = time.Second
 		}
 
 		logger.Warn("evm: ws disconnected, reconnecting", "event", "ws_disconnect", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "error", err)
@@ -164,7 +177,10 @@ func (e *EVMListener) runWS(ctx context.Context, httpClient *ethclient.Client, w
 	}
 
 	logCh := make(chan ethtypes.Log, 100)
-	sub, err := wsClient.SubscribeFilterLogs(ctx, ethereum.FilterQuery{}, logCh)
+	sub, err := wsClient.SubscribeFilterLogs(ctx, ethereum.FilterQuery{
+		Addresses: e.tokenAddresses(),
+		Topics:    [][]common.Hash{{transferTopic}},
+	}, logCh)
 	if err != nil {
 		logger.Warn("evm: ws subscribe failed, falling back to poll", "event", "ws_poll_fallback", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "error", err)
 		return e.runPollLoop(ctx, httpClient)
@@ -192,7 +208,15 @@ func (e *EVMListener) runWS(ctx context.Context, httpClient *ethclient.Client, w
 			e.flushIfDirty(ctx)
 			return fmt.Errorf("ws error: %w", err)
 		case l := <-logCh:
-			e.handleLog(ctx, l)
+			if err := e.handleLog(ctx, l); err != nil {
+				// Rewind so the reconnect's gap fill re-evaluates this log
+				// instead of a later log advancing the cursor past it.
+				if l.BlockNumber > 0 && e.getLastBlock() >= l.BlockNumber {
+					e.setLastBlock(l.BlockNumber - 1)
+				}
+				e.flushIfDirty(ctx)
+				return fmt.Errorf("handle log: %w", err)
+			}
 		case <-ticker.C:
 			e.gapFillTick(ctx, httpClient)
 		case <-flushTicker.C:
@@ -264,8 +288,7 @@ func (e *EVMListener) fillGap(ctx context.Context, client *ethclient.Client, fro
 			Topics:    [][]common.Hash{{transferTopic}},
 		})
 		if err != nil {
-			errStr := err.Error()
-			if strings.Contains(errStr, "403") || strings.Contains(errStr, "Archive") {
+			if isArchiveLimitError(err) {
 				logger.Warn("evm: archive limit reached, skipping to head", "event", "archive_skip", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "from", start, "to", to)
 				e.setLastBlock(to)
 				return nil
@@ -274,7 +297,9 @@ func (e *EVMListener) fillGap(ctx context.Context, client *ethclient.Client, fro
 		}
 
 		for _, l := range logs {
-			e.handleLog(ctx, l)
+			if err := e.handleLog(ctx, l); err != nil {
+				return fmt.Errorf("handle log in %d-%d: %w", start, end, err)
+			}
 		}
 
 		e.setLastBlock(end)
@@ -289,18 +314,32 @@ func (e *EVMListener) fillGap(ctx context.Context, client *ethclient.Client, fro
 	return nil
 }
 
-func (e *EVMListener) handleLog(ctx context.Context, l ethtypes.Log) {
-	if len(l.Topics) < 3 || l.Topics[0] != transferTopic {
-		return
+// handleLog processes one Transfer log. It returns an error only when the
+// watched-address lookup fails, so callers can avoid advancing the block
+// cursor past a log that was never evaluated.
+func (e *EVMListener) handleLog(ctx context.Context, l ethtypes.Log) error {
+	if l.Removed || len(l.Topics) < 3 || l.Topics[0] != transferTopic {
+		return nil
+	}
+	if !e.isConfiguredToken(l.Address) {
+		return nil
 	}
 
 	from := domain.Address(strings.ToLower(common.HexToAddress(l.Topics[1].Hex()).Hex()))
 	to := domain.Address(strings.ToLower(common.HexToAddress(l.Topics[2].Hex()).Hex()))
 
-	isIncoming, _ := e.watched.HasAddress(ctx, e.chain.ChainID, string(to))
-	isOutgoing, _ := e.watched.HasAddress(ctx, e.chain.ChainID, string(from))
+	isIncoming, err := e.watched.HasAddress(ctx, e.chain.ChainID, string(to))
+	if err != nil {
+		logger.Error("evm: address lookup failed", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "tx", l.TxHash.Hex(), "error", err)
+		return err
+	}
+	isOutgoing, err := e.watched.HasAddress(ctx, e.chain.ChainID, string(from))
+	if err != nil {
+		logger.Error("evm: address lookup failed", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "tx", l.TxHash.Hex(), "error", err)
+		return err
+	}
 	if !isIncoming && !isOutgoing {
-		return
+		return nil
 	}
 
 	direction := domain.Outgoing
@@ -341,6 +380,16 @@ func (e *EVMListener) handleLog(ctx context.Context, l ethtypes.Log) {
 	if l.BlockNumber > e.getLastBlock() {
 		e.setLastBlock(l.BlockNumber)
 	}
+	return nil
+}
+
+func (e *EVMListener) isConfiguredToken(addr common.Address) bool {
+	for _, tok := range e.chain.Tokens {
+		if common.HexToAddress(tok.Address) == addr {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *EVMListener) tokenAddresses() []common.Address {
@@ -349,4 +398,11 @@ func (e *EVMListener) tokenAddresses() []common.Address {
 		addrs[i] = common.HexToAddress(tok.Address)
 	}
 	return addrs
+}
+
+// isArchiveLimitError reports whether an RPC error means the node refuses to
+// serve logs this far back (typical of non-archive or free-tier endpoints).
+func isArchiveLimitError(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "archive") || strings.Contains(msg, "403 forbidden")
 }
