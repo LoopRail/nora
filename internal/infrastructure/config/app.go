@@ -1,12 +1,14 @@
 package config
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/LoopRail/nora/pkg/vault"
 	"github.com/emperorsixpacks/yamlx"
@@ -18,8 +20,29 @@ type AppConfig struct {
 	Server        ServerConfig        `yaml:"server,required"`
 	Chain         TokensConfig        `yaml:"chain,required"`
 	Indexer       IndexerConfig       `yaml:"indexer,required"`
+	Wallet        WalletConfig        `yaml:"wallet,omitempty"`
 	Observability ObservabilityConfig `yaml:"observability,omitempty"`
 }
+
+// WalletConfig says where the wallet secrets live. Nothing here is a secret:
+// the values are locations inside the configured Vault.
+type WalletConfig struct {
+	Master MasterWalletConfig `yaml:"master,omitempty"`
+}
+
+// MasterWalletConfig locates the master wallet's secret in Vault.
+//
+// The secret at SecretPath (relative to storage.vault.mount_path) is read once
+// and must hold the pool wallet's private key in PrivateKeyField. If
+// MnemonicField is set, an HD mnemonic is loaded from the same secret too.
+type MasterWalletConfig struct {
+	SecretPath      string `yaml:"secret_path,omitempty"`
+	PrivateKeyField string `yaml:"private_key_field,omitempty"` // default "private_key"
+	MnemonicField   string `yaml:"mnemonic_field,omitempty"`    // optional
+}
+
+// Configured reports whether a master wallet secret has been named.
+func (m MasterWalletConfig) Configured() bool { return m.SecretPath != "" }
 
 type ObservabilityConfig struct {
 	Sentry  SentryConfig  `yaml:"sentry,omitempty"`
@@ -57,13 +80,6 @@ type LokiConfig struct {
 	Enabled bool   `yaml:"enabled,omitempty"`
 }
 
-type VaultConfig struct {
-	Enabled   bool   `yaml:"enabled,omitempty"`
-	Address   string `yaml:"address,omitempty"`
-	Token     string `yaml:"token,omitempty"`
-	MountPath string `yaml:"mount_path,omitempty"`
-}
-
 type ServerConfig struct {
 	Port int    `yaml:"port,required"`
 	Host string `yaml:"host,required"`
@@ -72,7 +88,7 @@ type ServerConfig struct {
 type StorageConfig struct {
 	Redis    RedisConfig    `yaml:"redis,required"`
 	Database DatabaseConfig `yaml:"database,required"`
-	Vault    VaultConfig    `yaml:"vault,omitempty"`
+	Vault    vault.Config   `yaml:"vault,omitempty"`
 }
 
 type RedisConfig struct {
@@ -188,78 +204,49 @@ func LoadConfig(path string) (AppConfig, error) {
 		return AppConfig{}, fmt.Errorf("Config file is not valid: %w", err)
 	}
 
-	if err := ValidateChains(config.Chain.Chains); err != nil {
-		return AppConfig{}, fmt.Errorf("invalid chain registry:\n%w", err)
-	}
-
+	// Resolve `vault:` references first: RPC URLs may be nothing but a reference
+	// until then, so validating earlier would reject them.
 	if config.Storage.Vault.Enabled {
 		if err := config.resolveVaultSecrets(); err != nil {
 			return AppConfig{}, fmt.Errorf("vault secrets: %w", err)
 		}
 	}
 
-	return config, err
+	if err := ValidateChains(config.Chain.Chains); err != nil {
+		return AppConfig{}, fmt.Errorf("invalid chain registry:\n%w", err)
+	}
+
+	return config, nil
 }
 
+// OpenVault connects to the configured Vault. It fails if Vault is disabled so
+// callers that need secrets can't silently run without them.
+func (c *AppConfig) OpenVault(ctx context.Context) (*vault.Client, error) {
+	if !c.Storage.Vault.Enabled {
+		return nil, errors.New("vault is disabled (set storage.vault.enabled)")
+	}
+	return vault.New(ctx, c.Storage.Vault)
+}
+
+// resolveVaultSecrets replaces `vault:` references in the chain RPC endpoints.
 func (c *AppConfig) resolveVaultSecrets() error {
-	vaultClient, err := vault.NewClient(vault.Config{
-		Address:   c.Storage.Vault.Address,
-		Token:     c.Storage.Vault.Token,
-		MountPath: c.Storage.Vault.MountPath,
-	})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	client, err := c.OpenVault(ctx)
 	if err != nil {
 		return err
 	}
 
 	for name, chain := range c.Chain.Chains {
-		if strings.Contains(chain.RPC.HTTP, "vault:") {
-			resolved, err := resolveVaultRefs(vaultClient, chain.RPC.HTTP)
-			if err != nil {
-				return fmt.Errorf("chain %s http rpc: %w", name, err)
-			}
-			chain.RPC.HTTP = resolved
+		var err error
+		if chain.RPC.HTTP, err = vault.ResolveRefs(ctx, client, chain.RPC.HTTP); err != nil {
+			return fmt.Errorf("chain %s http rpc: %w", name, err)
 		}
-		if strings.Contains(chain.RPC.WSS, "vault:") {
-			resolved, err := resolveVaultRefs(vaultClient, chain.RPC.WSS)
-			if err != nil {
-				return fmt.Errorf("chain %s wss rpc: %w", name, err)
-			}
-			chain.RPC.WSS = resolved
+		if chain.RPC.WSS, err = vault.ResolveRefs(ctx, client, chain.RPC.WSS); err != nil {
+			return fmt.Errorf("chain %s wss rpc: %w", name, err)
 		}
 		c.Chain.Chains[name] = chain
 	}
-
 	return nil
-}
-
-func resolveVaultRefs(client *vault.Client, value string) (string, error) {
-	for {
-		idx := strings.Index(value, "vault:")
-		if idx == -1 {
-			break
-		}
-
-		rest := value[idx+6:]
-		end := strings.IndexAny(rest, " \"'")
-		if end == -1 {
-			end = len(rest)
-		}
-
-		ref := rest[:end]
-		parts := strings.SplitN(ref, "/", 2)
-		secretPath := parts[0]
-		key := "value"
-		if len(parts) > 1 {
-			key = parts[1]
-		}
-
-		secretVal, err := client.GetSecretValue(secretPath, key)
-		if err != nil {
-			return "", fmt.Errorf("resolve vault:%s: %w", ref, err)
-		}
-
-		value = value[:idx] + secretVal + value[idx+6+end:]
-	}
-
-	return value, nil
 }

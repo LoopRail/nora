@@ -1,9 +1,6 @@
 package config
 
 import (
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/LoopRail/nora/internal/domain"
-	"github.com/LoopRail/nora/pkg/vault"
 )
 
 func TestRPCValidate(t *testing.T) {
@@ -151,41 +147,6 @@ func TestLoadConfig_ShippedConfigsLoad(t *testing.T) {
 	}
 }
 
-func TestResolveVaultRefs(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		secrets := map[string]map[string]any{
-			"/v1/secret/data/alchemy": {"key": "KEY123", "value": "VAL"},
-		}
-		data, ok := secrets[r.URL.Path]
-		if !ok {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"data": data}})
-	}))
-	defer srv.Close()
-	client, err := vault.NewClient(vault.Config{Address: srv.URL, Token: "t"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	tests := []struct{ in, want string }{
-		{"https://rpc.example/v2/vault:alchemy/key", "https://rpc.example/v2/KEY123"},
-		{"vault:alchemy", "VAL"}, // default key is "value"
-		{"https://plain.example", "https://plain.example"},
-	}
-	for _, tt := range tests {
-		got, err := resolveVaultRefs(client, tt.in)
-		if err != nil || got != tt.want {
-			t.Errorf("resolveVaultRefs(%q) = %q, %v; want %q", tt.in, got, err, tt.want)
-		}
-	}
-
-	if _, err := resolveVaultRefs(client, "x/vault:missing/key"); err == nil {
-		t.Error("expected error for unknown secret")
-	}
-}
-
 func writeCfg(t *testing.T, content string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -193,4 +154,59 @@ func writeCfg(t *testing.T, content string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestShippedConfigs_ExposeVaultAndMasterWalletSettings(t *testing.T) {
+	configDir := filepath.Join("..", "..", "..", "config")
+	for _, f := range []string{"mainnet.yaml", "testnet.yaml"} {
+		raw, _ := os.ReadFile(filepath.Join(configDir, f))
+		for _, m := range regexp.MustCompile(`\$\{([A-Z_]+):\?`).FindAllStringSubmatch(string(raw), -1) {
+			t.Setenv(m[1], "test-key")
+		}
+	}
+	t.Setenv("VAULT_ADDRESS", "https://vault.example:8200")
+	t.Setenv("VAULT_NAMESPACE", "team-a")
+	t.Setenv("VAULT_KV_VERSION", "1")
+	t.Setenv("VAULT_ROLE_ID", "role")
+	t.Setenv("VAULT_SECRET_ID", "secret")
+	t.Setenv("MASTER_WALLET_SECRET_PATH", "ops/hot-wallet")
+	t.Setenv("MASTER_WALLET_PRIVATE_KEY_FIELD", "pk")
+	t.Setenv("MASTER_WALLET_MNEMONIC_FIELD", "seed")
+
+	for _, name := range []string{"config.dev.yaml", "config.staging.yaml", "config.prod.yaml"} {
+		cfg, err := LoadConfig(filepath.Join(configDir, name))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		v := cfg.Storage.Vault
+		if v.Address != "https://vault.example:8200" || v.Namespace != "team-a" || v.KVVersion != 1 ||
+			v.AppRole.RoleID != "role" || v.AppRole.SecretID != "secret" || v.TimeoutSeconds != 10 || v.MountPath != "secret" {
+			t.Errorf("%s: vault config not read from the environment: %+v", name, v)
+		}
+		m := cfg.Wallet.Master
+		if m.SecretPath != "ops/hot-wallet" || m.PrivateKeyField != "pk" || m.MnemonicField != "seed" {
+			t.Errorf("%s: master wallet = %+v", name, m)
+		}
+	}
+}
+
+func TestShippedConfigs_DefaultsKeepVaultOffAndMasterPathSet(t *testing.T) {
+	configDir := filepath.Join("..", "..", "..", "config")
+	for _, f := range []string{"mainnet.yaml", "testnet.yaml"} {
+		raw, _ := os.ReadFile(filepath.Join(configDir, f))
+		for _, m := range regexp.MustCompile(`\$\{([A-Z_]+):\?`).FindAllStringSubmatch(string(raw), -1) {
+			t.Setenv(m[1], "test-key")
+		}
+	}
+	cfg, err := LoadConfig(filepath.Join(configDir, "config.dev.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Storage.Vault.Enabled {
+		t.Error("vault must be off by default")
+	}
+	if cfg.Wallet.Master.SecretPath != "nora/master-wallet" || cfg.Wallet.Master.MnemonicField != "" {
+		t.Errorf("master defaults = %+v", cfg.Wallet.Master)
+	}
 }

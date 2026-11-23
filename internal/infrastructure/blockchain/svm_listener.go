@@ -167,7 +167,7 @@ func (s *SVMListener) startWSWithReconnect(ctx context.Context, wsRPC string) er
 			return nil
 		}
 
-		logger.Info("svm: connecting ws", "event", "ws_connecting", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "rpc", wsRPC)
+		logger.Info("svm: connecting ws", "event", "ws_connecting", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "rpc", config.RedactURL(wsRPC))
 
 		started := time.Now()
 		err := s.runWS(ctx, wsRPC)

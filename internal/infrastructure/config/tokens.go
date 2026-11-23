@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/LoopRail/nora/internal/consts"
@@ -23,12 +24,22 @@ func (r RPC) Validate() error {
 		return fmt.Errorf("rpc.http is required")
 	}
 	if !strings.HasPrefix(r.HTTP, "http://") && !strings.HasPrefix(r.HTTP, "https://") {
-		return fmt.Errorf("rpc.http must be a full URL (http:// or https://), got: %s", r.HTTP)
+		return fmt.Errorf("rpc.http must be a full URL (http:// or https://), got %s", RedactURL(r.HTTP))
 	}
 	if r.WSS != "" && !strings.HasPrefix(r.WSS, "ws://") && !strings.HasPrefix(r.WSS, "wss://") {
-		return fmt.Errorf("rpc.wss must be a full URL (ws:// or wss://), got: %s", r.WSS)
+		return fmt.Errorf("rpc.wss must be a full URL (ws:// or wss://), got %s", RedactURL(r.WSS))
 	}
 	return nil
+}
+
+// RedactURL reduces an endpoint to scheme://host so it can be logged or put in
+// an error. RPC URLs routinely carry API keys in the path or query string.
+func RedactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "<redacted>"
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 type ChainConfig struct {

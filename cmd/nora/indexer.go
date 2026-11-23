@@ -77,7 +77,7 @@ func (a *App) runIndexer(cmd *cobra.Command, _ []string) {
 			"chain", name,
 			"type", chain.NetworkType,
 			"chain_id", chain.ChainID,
-			"rpc", chain.RPC.HTTP,
+			"rpc", config.RedactURL(chain.RPC.HTTP),
 		)
 	}
 

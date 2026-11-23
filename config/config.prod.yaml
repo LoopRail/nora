@@ -25,11 +25,30 @@ storage:
     database_name: ${DATABASE_NAME:-nora}
     database_user: ${DATABASE_USER:-nora}
     database_password: ${DATABASE_PASSWORD:-nora}
+  # Any Vault works: point these at yours. Authenticate with a token OR an
+  # AppRole (not both). Leave both empty to use the standard VAULT_TOKEN env var.
   vault:
     enabled: ${VAULT_ENABLED:-false}
     address: ${VAULT_ADDRESS:-http://localhost:8200}
     token: ${VAULT_TOKEN:-}
     mount_path: ${VAULT_MOUNT:-secret}
+    kv_version: ${VAULT_KV_VERSION:-2}
+    namespace: ${VAULT_NAMESPACE:-}
+    ca_cert: ${VAULT_CACERT:-}
+    timeout_seconds: ${VAULT_TIMEOUT_SECONDS:-10}
+    approle:
+      role_id: ${VAULT_ROLE_ID:-}
+      secret_id: ${VAULT_SECRET_ID:-}
+      mount_path: ${VAULT_APPROLE_MOUNT:-approle}
+
+# Where the master wallet's secret lives inside the Vault above (path is relative
+# to storage.vault.mount_path). These are locations, not secrets. Read it with
+# `nora wallet address`.
+wallet:
+  master:
+    secret_path: ${MASTER_WALLET_SECRET_PATH:-nora/master-wallet}
+    private_key_field: ${MASTER_WALLET_PRIVATE_KEY_FIELD:-private_key}
+    mnemonic_field: ${MASTER_WALLET_MNEMONIC_FIELD:-}
 
 observability:
   sentry:

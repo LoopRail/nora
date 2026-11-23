@@ -123,7 +123,7 @@ func (e *EVMListener) startWSWithReconnect(ctx context.Context) error {
 			return ctx.Err()
 		}
 
-		logger.Info("evm: connecting ws", "event", "ws_connecting", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "rpc", wsRPC)
+		logger.Info("evm: connecting ws", "event", "ws_connecting", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "rpc", config.RedactURL(wsRPC))
 
 		started := time.Now()
 		err := e.runWS(ctx, httpClient, wsRPC)
