@@ -29,6 +29,16 @@ func TestNewChainIndexer_PicksListenerByNetworkType(t *testing.T) {
 	}
 }
 
+func TestNewChainIndexer_StellarGetsItsOwnListener(t *testing.T) {
+	ci, err := NewChainIndexer(context.Background(), "stellar", config.ChainConfig{NetworkType: domain.Stellar}, nil, &recPub{}, newMemStore(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ci.listener.(*blockchain.StellarListener); !ok {
+		t.Errorf("Stellar chain got %T", ci.listener)
+	}
+}
+
 func TestNewChainIndexer_RejectsUnknownNetwork(t *testing.T) {
 	_, err := NewChainIndexer(context.Background(), "x", config.ChainConfig{NetworkType: "bitcoin"}, nil, &recPub{}, newMemStore(), nil, false)
 	if err == nil {
