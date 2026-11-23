@@ -3,11 +3,13 @@ package blockchain
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/rpc"
@@ -18,6 +20,14 @@ import (
 )
 
 const usdcMint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+
+// rpcError lets a mock handler choose the JSON-RPC error code.
+type rpcError struct {
+	code int
+	msg  string
+}
+
+func (e *rpcError) Error() string { return e.msg }
 
 // mockSolana is a minimal JSON-RPC server. Handlers are looked up by method;
 // a handler returning an error yields a JSON-RPC error response.
@@ -51,7 +61,12 @@ func newMockSolana(t *testing.T) *mockSolana {
 		if h == nil {
 			resp["error"] = map[string]any{"code": -32601, "message": "method not found: " + req.Method}
 		} else if res, err := h(req.Params); err != nil {
-			resp["error"] = map[string]any{"code": -32000, "message": err.Error()}
+			code := -32000
+			var re *rpcError
+			if errors.As(err, &re) {
+				code = re.code
+			}
+			resp["error"] = map[string]any{"code": code, "message": err.Error()}
 		} else {
 			resp["result"] = res
 		}
@@ -413,5 +428,87 @@ func TestSVMFetchParsed_DoesNotRetryOtherErrors(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("non-rate-limit error attempted %d times, want 1", n)
+	}
+}
+
+func fastRetry(t *testing.T) {
+	t.Helper()
+	old := rpcRetryBackoff
+	rpcRetryBackoff = time.Millisecond
+	t.Cleanup(func() { rpcRetryBackoff = old })
+}
+
+func TestSVMFetchParsed_RetriesRateLimitThenSucceeds(t *testing.T) {
+	fastRetry(t)
+	f := newSVMFixture(t)
+	var calls int
+	f.mock.handle("getTransaction", func([]json.RawMessage) (any, error) {
+		calls++
+		if calls < 3 {
+			return nil, &rpcError{code: 429, msg: "too many requests"}
+		}
+		return depositTx(950, f.ata.String()), nil
+	})
+
+	parsed, err := f.l.fetchParsed(context.Background(), rpc.New(f.mock.srv.URL), testSig(1))
+	if err != nil || parsed == nil {
+		t.Fatalf("fetchParsed = %v, %v", parsed, err)
+	}
+	if calls != 3 {
+		t.Errorf("attempts = %d, want 3", calls)
+	}
+}
+
+func TestSVMFetchParsed_GivesUpAfterThreeRateLimits(t *testing.T) {
+	fastRetry(t)
+	f := newSVMFixture(t)
+	var calls int
+	f.mock.handle("getTransaction", func([]json.RawMessage) (any, error) {
+		calls++
+		return nil, &rpcError{code: 429, msg: "too many requests"}
+	})
+
+	if _, err := f.l.fetchParsed(context.Background(), rpc.New(f.mock.srv.URL), testSig(1)); err == nil {
+		t.Fatal("expected an error after exhausting retries")
+	}
+	if calls != 3 {
+		t.Errorf("attempts = %d, want 3", calls)
+	}
+}
+
+func TestSVMFetchParsed_StopsRetryingWhenContextCancelled(t *testing.T) {
+	old := rpcRetryBackoff
+	rpcRetryBackoff = time.Hour
+	defer func() { rpcRetryBackoff = old }()
+
+	f := newSVMFixture(t)
+	f.mock.handle("getTransaction", func([]json.RawMessage) (any, error) {
+		return nil, &rpcError{code: 429, msg: "slow down"}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	if _, err := f.l.fetchParsed(ctx, rpc.New(f.mock.srv.URL), testSig(1)); err == nil {
+		t.Fatal("expected error")
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Error("backoff sleep ignored context cancellation")
+	}
+}
+
+func TestIsRateLimited(t *testing.T) {
+	if isRateLimited(errors.New("plain")) {
+		t.Error("plain error is not a rate limit")
+	}
+	f := newSVMFixture(t)
+	f.mock.handle("getTransaction", func([]json.RawMessage) (any, error) { return nil, &rpcError{code: 429, msg: "x"} })
+	_, err := rpc.New(f.mock.srv.URL).GetParsedTransaction(context.Background(), testSig(1), nil)
+	if !isRateLimited(err) {
+		t.Errorf("429 JSON-RPC error not recognised: %v", err)
+	}
+	// wrapped errors must still be recognised
+	if !isRateLimited(fmt.Errorf("wrapped: %w", err)) {
+		t.Error("wrapped 429 not recognised")
 	}
 }
