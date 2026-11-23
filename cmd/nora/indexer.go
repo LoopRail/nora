@@ -16,11 +16,11 @@ import (
 	httpsrv "github.com/LoopRail/nora/internal/infrastructure/http"
 	"github.com/LoopRail/nora/internal/infrastructure/persistence"
 	"github.com/LoopRail/nora/internal/infrastructure/pubsub"
+	"github.com/LoopRail/nora/internal/ports"
 	"github.com/LoopRail/nora/pkg/grafana"
 	"github.com/LoopRail/nora/pkg/logger"
 	"github.com/LoopRail/nora/pkg/loki"
 	"github.com/LoopRail/nora/pkg/sentry"
-	"github.com/LoopRail/nora/internal/ports"
 	"github.com/spf13/cobra"
 )
 
@@ -88,7 +88,9 @@ func (a *App) runIndexer(_ *cobra.Command, _ []string) {
 		return
 	}
 
-	var wg sync.WaitGroup
+	// producers publish events; the processor drains them. They use separate
+	// wait groups so the channel is closed only after every producer stopped.
+	var wg, processorWG sync.WaitGroup
 
 	store := persistence.NewRedisBlockStore(a.redisClient)
 	registry := persistence.NewRedisAddressStore(a.redisClient)
@@ -112,7 +114,7 @@ func (a *App) runIndexer(_ *cobra.Command, _ []string) {
 	startHealthServer(&wg, ctx, a.Config.Indexer.HealthAddr, store, status, a.Config.Env.Network, a.Config.Env.Environment)
 
 	// Event processor
-	startEventProcessor(&wg, pub)
+	startEventProcessor(&processorWG, pub)
 
 	// Per-chain indexers + confirmation trackers
 	for name, chain := range a.Config.Chain.Chains {
@@ -121,16 +123,20 @@ func (a *App) runIndexer(_ *cobra.Command, _ []string) {
 		status.Register(name, chain.ChainID, string(chain.NetworkType))
 		startChainIndexer(&wg, ctx, name, chain, registry, pub, store, status, a.indexerReset != nil && *a.indexerReset)
 
-		if chain.NetworkType == domain.EVM {
-			startConfirmationTracker(&wg, ctx, name, chain, store, pub)
+		switch chain.NetworkType {
+		case domain.EVM:
+			startConfirmationTracker(&wg, ctx, name, application.NewConfirmationTracker(chain, store, pub))
+		case domain.SVM:
+			startConfirmationTracker(&wg, ctx, name, application.NewSVMConfirmationTracker(chain, store, pub))
 		}
 	}
 
 	<-ctx.Done()
 	logger.Info("shutdown signal received, waiting for workers to stop")
 	stop()
-	pub.Close()
 	wg.Wait()
+	pub.Close()
+	processorWG.Wait()
 	logger.Info("indexer shutdown complete")
 }
 
@@ -194,8 +200,12 @@ func startChainIndexer(wg *sync.WaitGroup, ctx context.Context, name string, cha
 	}()
 }
 
-func startConfirmationTracker(wg *sync.WaitGroup, ctx context.Context, name string, chain config.ChainConfig, store ports.BlockStore, pub *pubsub.ChannelPublisher) {
-	ct := application.NewConfirmationTracker(chain, store, pub)
+// confirmationTracker promotes pending events to confirmed for one chain.
+type confirmationTracker interface {
+	Start(ctx context.Context) error
+}
+
+func startConfirmationTracker(wg *sync.WaitGroup, ctx context.Context, name string, ct confirmationTracker) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
