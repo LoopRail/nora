@@ -12,12 +12,15 @@ import (
 )
 
 type Writer struct {
+	job       string
 	url       string
 	labels    string
 	client    *http.Client
 	queue     []entry
 	mu        sync.Mutex
+	stop      chan struct{}
 	flushDone chan struct{}
+	closeOnce sync.Once
 }
 
 type entry struct {
@@ -42,9 +45,11 @@ func NewWriter(url, jobName string) *Writer {
 	hostname, _ := os.Hostname()
 
 	w := &Writer{
+		job:       jobName,
 		url:       strings.TrimRight(url, "/"),
 		labels:    fmt.Sprintf(`{"job":"%s","hostname":"%s"}`, jobName, hostname),
 		client:    &http.Client{Timeout: 5 * time.Second},
+		stop:      make(chan struct{}),
 		flushDone: make(chan struct{}),
 	}
 
@@ -74,8 +79,13 @@ func (w *Writer) flushLoop() {
 	defer ticker.Stop()
 	defer close(w.flushDone)
 
-	for range ticker.C {
-		w.flush()
+	for {
+		select {
+		case <-w.stop:
+			return
+		case <-ticker.C:
+			w.flush()
+		}
 	}
 }
 
@@ -101,7 +111,7 @@ func (w *Writer) flush() {
 	req := pushRequest{
 		Streams: []stream{{
 			Stream: map[string]string{
-				"job":      "nora-indexer",
+				"job":      w.job,
 				"hostname": hostname,
 			},
 			Values: values,
@@ -124,7 +134,10 @@ func (w *Writer) flush() {
 	resp.Body.Close()
 }
 
+// Close stops the background loop and flushes anything still queued.
+// It is safe to call more than once.
 func (w *Writer) Close() {
-	w.flush()
+	w.closeOnce.Do(func() { close(w.stop) })
 	<-w.flushDone
+	w.flush()
 }
