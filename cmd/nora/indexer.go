@@ -36,8 +36,14 @@ func (a *App) newIndexerCmd() *cobra.Command {
 	return cmd
 }
 
-func (a *App) runIndexer(_ *cobra.Command, _ []string) {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+func (a *App) runIndexer(cmd *cobra.Command, _ []string) {
+	// Honour a caller-supplied context (ExecuteContext) so the command can be
+	// driven and stopped programmatically; signals still stop it.
+	parent := cmd.Context()
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	flushSentry := sentry.Init(a.Config.Observability.Sentry)
