@@ -6,10 +6,6 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/gagliardetto/solana-go"
-
-	"github.com/LoopRail/nora/internal/domain"
 	"github.com/LoopRail/nora/internal/infrastructure/config"
 	"github.com/LoopRail/nora/pkg/tokens"
 )
@@ -154,10 +150,14 @@ base:
 	}
 }
 
-// The chain files we ship must parse and hold sane addresses. Secrets in
-// `${VAR:?}` placeholders are stubbed.
+// The chain files we ship must parse and pass the registry rules (unique ids,
+// id ranges, valid addresses). Secrets in `${VAR:?}` placeholders are stubbed.
 func TestShippedChainConfigs(t *testing.T) {
-	for _, f := range []string{"mainnet.yaml", "testnet.yaml"} {
+	want := map[string][]string{
+		"mainnet.yaml": {"base", "arbitrum", "solana", "celo", "arc", "stellar"},
+		"testnet.yaml": {"solana_devnet", "celo_sepolia", "arc_testnet", "stellar_testnet"},
+	}
+	for f, chains := range want {
 		path := filepath.Join("..", "..", "config", f)
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -172,35 +172,12 @@ func TestShippedChainConfigs(t *testing.T) {
 			t.Errorf("%s: %v", f, err)
 			continue
 		}
-		seenIDs := map[int64]string{}
-		for name, ch := range cfg.Chains {
-			if other, dup := seenIDs[ch.ChainID]; dup {
-				t.Errorf("%s: chain id %d used by %s and %s", f, ch.ChainID, other, name)
-			}
-			seenIDs[ch.ChainID] = name
-
-			if err := ch.RPC.Validate(); err != nil {
-				t.Errorf("%s/%s: %v", f, name, err)
-			}
-			if ch.Confirmations <= 0 {
-				t.Errorf("%s/%s: confirmations must be positive", f, name)
-			}
-			for _, tok := range ch.Tokens {
-				switch ch.NetworkType {
-				case domain.EVM:
-					if !common.IsHexAddress(tok.Address) {
-						t.Errorf("%s/%s: bad EVM token address %q", f, name, tok.Address)
-					}
-				case domain.SVM:
-					if _, err := solana.PublicKeyFromBase58(tok.Address); err != nil {
-						t.Errorf("%s/%s: bad SVM mint %q: %v", f, name, tok.Address, err)
-					}
-				default:
-					t.Errorf("%s/%s: unknown network type %q", f, name, ch.NetworkType)
-				}
-				if tok.Decimals == 0 {
-					t.Errorf("%s/%s: token %s has no decimals", f, name, tok.Symbol)
-				}
+		if err := config.ValidateChains(cfg.Chains); err != nil {
+			t.Errorf("%s: %v", f, err)
+		}
+		for _, name := range chains {
+			if _, ok := cfg.Chains[name]; !ok {
+				t.Errorf("%s: chain %q missing", f, name)
 			}
 		}
 	}

@@ -131,3 +131,109 @@ func TestBlockStore_StatsAndClear(t *testing.T) {
 		t.Errorf("after clear: %d, %d; want 1, 0", blocks, pendings)
 	}
 }
+
+func seedLegacy(t *testing.T, rc *redis.Client) {
+	t.Helper()
+	ctx := context.Background()
+	rc.SAdd(ctx, "watched:1", "7xLk17EQQ5KLDLDe44wCmupJKJjTGd8hs3eSVVhCx932")
+	rc.HSet(ctx, "chain:1", "last_block", 123)
+	rc.HSet(ctx, "chain:1:pending", "sigA:0", `{"tx_hash":"sigA","log_index":0,"chain_id":1,"amount":5,"memo":"keep"}`)
+}
+
+func TestMigrateChainID_MovesAllStateAndRewritesPending(t *testing.T) {
+	ctx := context.Background()
+	rc := newTestClient(t)
+	seedLegacy(t, rc)
+
+	moved, err := MigrateChainID(ctx, rc, 1, 800000001)
+	if err != nil || moved != 3 {
+		t.Fatalf("MigrateChainID = %d, %v; want 3 keys", moved, err)
+	}
+
+	for _, old := range []string{"watched:1", "chain:1", "chain:1:pending"} {
+		if n, _ := rc.Exists(ctx, old).Result(); n != 0 {
+			t.Errorf("%s still exists", old)
+		}
+	}
+	if m, _ := rc.SMembers(ctx, "watched:800000001").Result(); len(m) != 1 {
+		t.Errorf("watched set = %v", m)
+	}
+	if v, _ := rc.HGet(ctx, "chain:800000001", "last_block").Result(); v != "123" {
+		t.Errorf("cursor = %q", v)
+	}
+
+	store := NewRedisBlockStore(rc)
+	pending, err := store.LoadPending(ctx, 800000001)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending = %v, %v", pending, err)
+	}
+	if pending[0].ChainID != 800000001 || pending[0].Memo != "keep" || pending[0].Amount.Int64() != 5 {
+		t.Errorf("pending event not rewritten faithfully: %+v", pending[0])
+	}
+}
+
+func TestMigrateChainID_IsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	rc := newTestClient(t)
+	seedLegacy(t, rc)
+
+	if _, err := MigrateChainID(ctx, rc, 1, 800000001); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := MigrateChainID(ctx, rc, 1, 800000001)
+	if err != nil || moved != 0 {
+		t.Errorf("second run = %d, %v; want 0, nil", moved, err)
+	}
+	if v, _ := rc.HGet(ctx, "chain:800000001", "last_block").Result(); v != "123" {
+		t.Errorf("data changed by re-run: cursor = %q", v)
+	}
+}
+
+func TestMigrateChainID_RefusesToClobberExistingData(t *testing.T) {
+	ctx := context.Background()
+	rc := newTestClient(t)
+	seedLegacy(t, rc)
+	rc.HSet(ctx, "chain:800000001", "last_block", 999) // the new id already has state
+
+	if _, err := MigrateChainID(ctx, rc, 1, 800000001); err == nil {
+		t.Fatal("expected a conflict error")
+	}
+	// Nothing may have been moved or overwritten.
+	if v, _ := rc.HGet(ctx, "chain:800000001", "last_block").Result(); v != "999" {
+		t.Errorf("destination overwritten: %q", v)
+	}
+	for _, k := range []string{"watched:1", "chain:1", "chain:1:pending"} {
+		if n, _ := rc.Exists(ctx, k).Result(); n != 1 {
+			t.Errorf("%s was removed despite the conflict", k)
+		}
+	}
+}
+
+func TestMigrateChainID_NothingToMigrate(t *testing.T) {
+	rc := newTestClient(t)
+	moved, err := MigrateChainID(context.Background(), rc, 1, 800000001)
+	if err != nil || moved != 0 {
+		t.Errorf("empty redis: %d, %v", moved, err)
+	}
+	if moved, err := MigrateChainID(context.Background(), rc, 5, 5); err != nil || moved != 0 {
+		t.Errorf("same id: %d, %v", moved, err)
+	}
+}
+
+func TestMigrateChainID_PartialStateFromACrashIsCompleted(t *testing.T) {
+	ctx := context.Background()
+	rc := newTestClient(t)
+	seedLegacy(t, rc)
+	// A previous run got as far as the watched set.
+	if err := rc.Rename(ctx, "watched:1", "watched:800000001").Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	moved, err := MigrateChainID(ctx, rc, 1, 800000001)
+	if err != nil || moved != 2 {
+		t.Fatalf("resume = %d, %v; want 2", moved, err)
+	}
+	if n, _ := rc.Exists(ctx, "chain:800000001:pending").Result(); n != 1 {
+		t.Error("pending not migrated on resume")
+	}
+}

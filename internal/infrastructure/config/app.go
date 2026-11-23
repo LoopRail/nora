@@ -188,6 +188,10 @@ func LoadConfig(path string) (AppConfig, error) {
 		return AppConfig{}, fmt.Errorf("Config file is not valid: %w", err)
 	}
 
+	if err := ValidateChains(config.Chain.Chains); err != nil {
+		return AppConfig{}, fmt.Errorf("invalid chain registry:\n%w", err)
+	}
+
 	if config.Storage.Vault.Enabled {
 		if err := config.resolveVaultSecrets(); err != nil {
 			return AppConfig{}, fmt.Errorf("vault secrets: %w", err)
@@ -208,30 +212,19 @@ func (c *AppConfig) resolveVaultSecrets() error {
 	}
 
 	for name, chain := range c.Chain.Chains {
-		if chain.NetworkType == "evm" {
-			if strings.Contains(chain.RPC.HTTP, "vault:") {
-				resolved, err := resolveVaultRefs(vaultClient, chain.RPC.HTTP)
-				if err != nil {
-					return fmt.Errorf("chain %s http rpc: %w", name, err)
-				}
-				chain.RPC.HTTP = resolved
+		if strings.Contains(chain.RPC.HTTP, "vault:") {
+			resolved, err := resolveVaultRefs(vaultClient, chain.RPC.HTTP)
+			if err != nil {
+				return fmt.Errorf("chain %s http rpc: %w", name, err)
 			}
-			if chain.RPC.WSS != "" && strings.Contains(chain.RPC.WSS, "vault:") {
-				resolved, err := resolveVaultRefs(vaultClient, chain.RPC.WSS)
-				if err != nil {
-					return fmt.Errorf("chain %s wss rpc: %w", name, err)
-				}
-				chain.RPC.WSS = resolved
-			}
+			chain.RPC.HTTP = resolved
 		}
-		if chain.NetworkType == "svm" {
-			if strings.Contains(chain.RPC.HTTP, "vault:") {
-				resolved, err := resolveVaultRefs(vaultClient, chain.RPC.HTTP)
-				if err != nil {
-					return fmt.Errorf("chain %s http rpc: %w", name, err)
-				}
-				chain.RPC.HTTP = resolved
+		if strings.Contains(chain.RPC.WSS, "vault:") {
+			resolved, err := resolveVaultRefs(vaultClient, chain.RPC.WSS)
+			if err != nil {
+				return fmt.Errorf("chain %s wss rpc: %w", name, err)
 			}
+			chain.RPC.WSS = resolved
 		}
 		c.Chain.Chains[name] = chain
 	}

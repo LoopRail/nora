@@ -24,7 +24,7 @@ arbitrum:
       decimals: 6
 
 solana:
-  chain_id: 1
+  chain_id: 800000001 # synthetic id, see consts.ChainIDSolanaMainnet (was 1, which is Ethereum's)
   network_type: svm
   rpc:
     http: "https://api.mainnet-beta.solana.com"
@@ -33,3 +33,49 @@ solana:
     - symbol: USDC
       address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
       decimals: 6
+
+# Celo is an OP-stack L2 (~1s blocks); USDC is Circle's native issuance.
+celo:
+  chain_id: 42220
+  network_type: evm
+  rpc:
+    http: "https://forno.celo.org"
+    wss: "wss://forno.celo.org/ws"
+  confirmations: 10
+  tokens:
+    - symbol: USDC
+      address: "0xcebA9300f2b948710d2653dD7B07f33A8B32118C"
+      decimals: 6
+
+# Arc: USDC is the native gas token. The ERC-20 interface at 0x3600...0000 uses
+# 6 decimals but only ERC-20 transfers log from it; a plain native send logs
+# only from the system emitter (18 decimals). Tracking the emitter counts every
+# movement exactly once, and amounts are scaled back to 6 decimals.
+# Finality is deterministic, so one confirmation is enough.
+arc:
+  chain_id: 5042
+  network_type: evm
+  rpc:
+    http: "https://rpc.mainnet.arc.io"
+    wss: "wss://rpc.mainnet.arc.io"
+  confirmations: 1
+  tokens:
+    - symbol: USDC
+      address: "0x3600000000000000000000000000000000000000"
+      decimals: 6
+      event_address: "0xffffFFFfFFffffffffffffffFfFFFfffFFFfFFfE"
+      event_decimals: 18
+
+# Stellar: rpc.http is a Horizon server. "address" is the USDC issuer account.
+# Stellar assets always have 7 decimal places. Deposits are matched to users by
+# memo / muxed id on a shared account (see the stellar listener).
+stellar:
+  chain_id: 800000101
+  network_type: stellar
+  rpc:
+    http: "https://horizon.stellar.org"
+  confirmations: 1 # ledgers close with immediate finality
+  tokens:
+    - symbol: USDC
+      address: "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN"
+      decimals: 7

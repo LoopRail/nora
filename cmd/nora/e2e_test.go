@@ -19,13 +19,16 @@ import (
 )
 
 const (
-	testMint  = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
-	testUSDC  = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
-	solChain  = 900
-	evmChain  = 31337
-	solHead   = 1000
-	evmHead   = 100
-	depositAt = 950
+	stellarChain  = 800000100
+	stellarIssuer = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+	stellarHead   = 4242
+	testMint      = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+	testUSDC      = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+	solChain      = 800000001
+	evmChain      = 31337
+	solHead       = 1000
+	evmHead       = 100
+	depositAt     = 950
 )
 
 // rpcNode answers the handful of JSON-RPC methods the indexer uses on both
@@ -33,6 +36,18 @@ const (
 func rpcNode(t *testing.T, sig solana.Signature, dstATA string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Horizon (Stellar) is a plain REST API.
+		if r.Method == http.MethodGet {
+			switch {
+			case r.URL.Path == "/ledgers":
+				_ = json.NewEncoder(w).Encode(map[string]any{"_embedded": map[string]any{"records": []any{map[string]any{"sequence": stellarHead}}}})
+			case strings.HasSuffix(r.URL.Path, "/payments"):
+				_ = json.NewEncoder(w).Encode(map[string]any{"_embedded": map[string]any{"records": []any{}}})
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+			return
+		}
 		var req struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
@@ -139,6 +154,16 @@ chain:
         address: "%s"
         decimals: 6
         permit: eip2612
+  stellar_test:
+    chain_id: %d
+    network_type: stellar
+    rpc:
+      http: %s
+    confirmations: 1
+    tokens:
+      - symbol: USDC
+        address: "%s"
+        decimals: 7
 indexer:
   health_addr: "%s"
   log_level: error
@@ -152,7 +177,7 @@ storage:
     database_name: nora
     database_user: nora
     database_password: nora
-`, solChain, node.URL, testMint, evmChain, node.URL, testUSDC, health, mr.Addr())
+`, solChain, node.URL, testMint, evmChain, node.URL, testUSDC, stellarChain, node.URL, stellarIssuer, health, mr.Addr())
 
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
@@ -164,6 +189,7 @@ storage:
 	mr.HSet(fmt.Sprintf("chain:%d", evmChain), "last_block", fmt.Sprint(evmHead))
 	mr.SAdd(fmt.Sprintf("watched:%d", solChain), owner.String())
 	mr.SAdd(fmt.Sprintf("watched:%d", evmChain), "0x00000000000000000000000000000000000000aa")
+	mr.SAdd(fmt.Sprintf("watched:%d", stellarChain), "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN")
 
 	return &e2eEnv{redis: mr, configPath: path, healthAddr: health, owner: owner, ata: ata}
 }
@@ -230,8 +256,8 @@ func TestE2E_IndexerDetectsDepositServesStatusAndShutsDownCleanly(t *testing.T) 
 			State string `json:"state"`
 		} `json:"chains"`
 	}
-	waitUntil(t, "both chains on /api/status", func() bool {
-		return getJSON(t, "http://"+e.healthAddr+"/api/status", &status) && len(status.Chains) == 2
+	waitUntil(t, "all three chains on /api/status", func() bool {
+		return getJSON(t, "http://"+e.healthAddr+"/api/status", &status) && len(status.Chains) == 3
 	})
 	if status.Network != "testnet" {
 		t.Errorf("network = %q", status.Network)
@@ -265,6 +291,12 @@ func TestE2E_IndexerDetectsDepositServesStatusAndShutsDownCleanly(t *testing.T) 
 
 	if err := stop(); err != nil {
 		t.Fatalf("indexer returned %v", err)
+	}
+
+	// Stellar started at the head ledger and persisted its cursor on shutdown.
+	wantCursor := fmt.Sprint(uint64(stellarHead+1)<<32 - 1)
+	if got := e.redis.HGet(fmt.Sprintf("chain:%d", stellarChain), "last_block"); got != wantCursor {
+		t.Errorf("stellar cursor = %q, want %s", got, wantCursor)
 	}
 
 	// Shutdown flushed the cursor.
@@ -335,5 +367,51 @@ func TestRootCmd_RegistersCommandsAndFlags(t *testing.T) {
 	}
 	if f := root.PersistentFlags().Lookup("config"); f == nil || f.Shorthand != "c" || f.DefValue != "config/config.dev.yaml" {
 		t.Errorf("config flag = %+v", f)
+	}
+}
+
+func TestE2E_MigratesLegacySolanaChainIDOnStartup(t *testing.T) {
+	e := newE2EEnv(t)
+	// State written by an older version under Solana mainnet's former id (1).
+	e.redis.SAdd("watched:1", e.owner.String())
+	e.redis.HSet("chain:1", "last_block", "900")
+	e.redis.HSet("chain:1:pending", "legacy:0", `{"tx_hash":"legacy","log_index":0,"chain_id":1,"amount":1}`)
+	// The new id starts empty, as it would on a real upgrade.
+	e.redis.Del(fmt.Sprintf("watched:%d", solChain))
+	e.redis.Del(fmt.Sprintf("chain:%d", solChain))
+
+	stop := e.run(t, "indexer")
+	waitUntil(t, "legacy state migrated", func() bool {
+		keys, _ := e.redis.HKeys(fmt.Sprintf("chain:%d:pending", solChain))
+		return len(keys) >= 1
+	})
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, old := range []string{"watched:1", "chain:1", "chain:1:pending"} {
+		if e.redis.Exists(old) {
+			t.Errorf("%s was not migrated", old)
+		}
+	}
+	raw := e.redis.HGet(fmt.Sprintf("chain:%d:pending", solChain), "legacy:0")
+	if !strings.Contains(raw, fmt.Sprintf(`"chain_id":%d`, solChain)) {
+		t.Errorf("pending chain_id not rewritten: %s", raw)
+	}
+}
+
+func TestE2E_InvalidChainRegistryIsRejectedAtStartup(t *testing.T) {
+	e := newE2EEnv(t)
+	raw, _ := os.ReadFile(e.configPath)
+	bad := strings.Replace(string(raw), fmt.Sprintf("chain_id: %d", solChain), "chain_id: 1", 1)
+	if err := os.WriteFile(e.configPath, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	root := NewApp().NewRootCmd()
+	root.SilenceUsage, root.SilenceErrors = true, true
+	root.SetArgs([]string{"indexer", "-c", e.configPath})
+	if err := root.ExecuteContext(context.Background()); err == nil || !strings.Contains(err.Error(), "reserved range") {
+		t.Errorf("err = %v", err)
 	}
 }

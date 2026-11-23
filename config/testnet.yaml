@@ -21,3 +21,41 @@ solana_devnet:
     - symbol: USDC
       address: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
       decimals: 6
+
+# Celo Sepolia replaced Alfajores. No wss: poll mode is used.
+celo_sepolia:
+  chain_id: 11142220
+  network_type: evm
+  rpc:
+    http: "https://forno.celo-sepolia.celo-testnet.org"
+  confirmations: 5
+  tokens:
+    - symbol: USDC
+      address: "0x01C5C0122039549AD1493B8220cABEdD739BC44E"
+      decimals: 6
+
+# See config/mainnet.yaml for why Arc tracks the system emitter.
+arc_testnet:
+  chain_id: 5042002
+  network_type: evm
+  rpc:
+    http: "https://rpc.testnet.arc.io"
+    wss: "wss://rpc.testnet.arc.io"
+  confirmations: 1
+  tokens:
+    - symbol: USDC
+      address: "0x3600000000000000000000000000000000000000"
+      decimals: 6
+      event_address: "0xffffFFFfFFffffffffffffffFfFFFfffFFFfFFfE"
+      event_decimals: 18
+
+stellar_testnet:
+  chain_id: 800000100
+  network_type: stellar
+  rpc:
+    http: "https://horizon-testnet.stellar.org"
+  confirmations: 1
+  tokens:
+    - symbol: USDC
+      address: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+      decimals: 7

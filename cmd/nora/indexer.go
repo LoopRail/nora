@@ -105,6 +105,19 @@ func (a *App) runIndexer(cmd *cobra.Command, _ []string) {
 
 	logger.Info("using redis persistence")
 
+	// Move persisted state of any chain whose id was renamed before listeners
+	// read it. Refuse to start on failure rather than index on a split state.
+	for _, m := range a.Config.Chain.ApplicableMigrations() {
+		moved, err := persistence.MigrateChainID(ctx, a.redisClient, m.From, m.To)
+		if err != nil {
+			logger.Error("chain id migration failed", "from", m.From, "to", m.To, "error", err)
+			return
+		}
+		if moved > 0 {
+			logger.Info("migrated chain state to new chain id", "from", m.From, "to", m.To, "keys", moved)
+		}
+	}
+
 	// Reset chain state if --reset flag is set
 	if a.indexerReset != nil && *a.indexerReset {
 		for name, chain := range a.Config.Chain.Chains {
@@ -170,6 +183,7 @@ func startEventProcessor(wg *sync.WaitGroup, pub *pubsub.ChannelPublisher) {
 					"to", event.To,
 					"direction", event.Direction,
 					"block", event.BlockNum,
+					"memo", event.Memo,
 				)
 			} else {
 				logger.Info("transfer confirmed",
@@ -179,6 +193,7 @@ func startEventProcessor(wg *sync.WaitGroup, pub *pubsub.ChannelPublisher) {
 					"to", event.To,
 					"direction", event.Direction,
 					"block", event.BlockNum,
+					"memo", event.Memo,
 				)
 			}
 		}

@@ -185,3 +185,12 @@ func TestResolveVaultRefs(t *testing.T) {
 		t.Error("expected error for unknown secret")
 	}
 }
+
+func writeCfg(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
