@@ -8,6 +8,7 @@ import (
 
 	"github.com/LoopRail/nora/internal/domain"
 	"github.com/LoopRail/nora/pkg/vault"
+	"github.com/LoopRail/nora/pkg/vault/vaulttest"
 )
 
 // A widely used dev key, and a mnemonic. NOTE: the key is NOT derived from the
@@ -19,7 +20,7 @@ const (
 )
 
 func reader(fields map[string]any) vault.Reader {
-	return vault.NewMemory(map[string]map[string]any{"nora/master": fields})
+	return vaulttest.NewMemory(map[string]map[string]any{"nora/master": fields})
 }
 
 func TestLoadMaster_PoolWalletFromVault(t *testing.T) {
@@ -90,7 +91,7 @@ func TestLoadMaster_Errors(t *testing.T) {
 	for _, tt := range tests {
 		var r vault.Reader = reader(tt.fields)
 		if tt.fields == nil {
-			r = vault.NewMemory(nil)
+			r = vaulttest.NewMemory(nil)
 		}
 		_, err := LoadMaster(context.Background(), r, tt.src)
 		if err == nil || !strings.Contains(err.Error(), tt.want) {

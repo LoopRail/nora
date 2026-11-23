@@ -250,7 +250,7 @@ func (c *Client) GetSecretValue(ctx context.Context, path, key string) (string, 
 	if err != nil {
 		return "", err
 	}
-	return fieldValue(data, path, key)
+	return Value(data, path, key)
 }
 
 func isForbidden(err error) bool {
@@ -258,8 +258,11 @@ func isForbidden(err error) bool {
 	return errors.As(err, &re) && re.StatusCode == http.StatusForbidden
 }
 
-// fieldValue extracts key as a string without ever echoing the value.
-func fieldValue(data map[string]any, path, key string) (string, error) {
+// Value extracts one field of a secret as a string without ever echoing the
+// value in an error. Implementations of [Reader] can use it to behave exactly
+// like [Client]: a missing or null field is [ErrKeyNotFound], numbers and
+// booleans are formatted, and nested objects are rejected.
+func Value(data map[string]any, path, key string) (string, error) {
 	v, ok := data[key]
 	if !ok {
 		return "", fmt.Errorf("%w: %q in %s", ErrKeyNotFound, key, path)

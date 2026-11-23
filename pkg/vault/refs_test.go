@@ -11,8 +11,28 @@ import (
 func sprint(a any) string  { return fmt.Sprint(a) }
 func sprintv(a any) string { return fmt.Sprintf("%v %+v %#v", a, a, a) }
 
+// mapReader is a minimal Reader for these tests. (The public test double lives
+// in vaulttest, which imports this package, so it can't be used from here.)
+type mapReader map[string]map[string]any
+
+func (m mapReader) GetSecret(_ context.Context, path string) (map[string]any, error) {
+	d, ok := m[path]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", ErrNotFound, path)
+	}
+	return d, nil
+}
+
+func (m mapReader) GetSecretValue(ctx context.Context, path, key string) (string, error) {
+	d, err := m.GetSecret(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	return Value(d, path, key)
+}
+
 func refReader() Reader {
-	return NewMemory(map[string]map[string]any{
+	return mapReader(map[string]map[string]any{
 		"alchemy":            {"key": "KEY123", "value": "VAL"},
 		"nora/master-wallet": {"private_key": "abc"},
 		"tricky":             {"value": "vault:alchemy/key"}, // a secret that looks like a reference

@@ -174,7 +174,7 @@ RPC URLs can also reference secrets, e.g. `http: "https://rpc.example/v2/vault:r
 ### Reusing the vault package in another repo
 
 `pkg/vault` imports nothing from nora. Embed its config in yours, accept the
-small `Reader` interface, and use `vault.NewMemory` in tests:
+small `Reader` interface, and use `vaulttest.NewMemory` (test-only) in tests:
 
 ```go
 type Config struct {
@@ -189,7 +189,7 @@ func loadDBPassword(ctx context.Context, r vault.Reader) (string, error) {
 }
 
 // tests
-r := vault.NewMemory(map[string]map[string]any{"app/db": {"password": "hunter2"}})
+r := vaulttest.NewMemory(map[string]map[string]any{"app/db": {"password": "hunter2"}}) // import ".../pkg/vault/vaulttest"
 ```
 
 Errors are typed (`vault.ErrNotFound`, `vault.ErrKeyNotFound`) and never contain
