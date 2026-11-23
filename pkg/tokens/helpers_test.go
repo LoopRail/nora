@@ -26,7 +26,9 @@ func TestLoad_ValidConfig(t *testing.T) {
 	path := writeTempConfig(t, `
 base:
   chain_id: 8453
-  rpc: "https://mainnet.base.org"
+  network_type: evm
+  rpc:
+    http: "https://mainnet.base.org"
   confirmations: 5
   tokens:
     - symbol: USDC
@@ -85,12 +87,16 @@ func TestLoad_MultipleChains(t *testing.T) {
 	path := writeTempConfig(t, `
 base:
   chain_id: 8453
-  rpc: "https://mainnet.base.org"
+  network_type: evm
+  rpc:
+    http: "https://mainnet.base.org"
   confirmations: 5
   tokens: []
 arbitrum:
   chain_id: 42161
-  rpc: "https://arb1.arbitrum.io/rpc"
+  network_type: evm
+  rpc:
+    http: "https://arb1.arbitrum.io/rpc"
   confirmations: 12
   tokens: []
 `)
@@ -111,7 +117,9 @@ func TestLoad_TokenBySymbol(t *testing.T) {
 	path := writeTempConfig(t, `
 base:
   chain_id: 8453
-  rpc: "https://mainnet.base.org"
+  network_type: evm
+  rpc:
+    http: "https://mainnet.base.org"
   confirmations: 5
   tokens:
     - symbol: USDC
