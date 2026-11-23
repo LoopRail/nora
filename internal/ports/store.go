@@ -11,7 +11,7 @@ type BlockStore interface {
 	SaveLastBlock(ctx context.Context, chainID int64, block uint64) error
 	SavePending(ctx context.Context, chainID int64, event domain.TransferEvent) error
 	LoadPending(ctx context.Context, chainID int64) ([]domain.TransferEvent, error)
-	DeletePending(ctx context.Context, chainID int64, txHash string) error
+	DeletePending(ctx context.Context, chainID int64, txHash string, logIndex uint) error
 	Stats(ctx context.Context) (blocks, pendingSets int64, err error)
 	ClearChainState(ctx context.Context, chainID int64) error
 }

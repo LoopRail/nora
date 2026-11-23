@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/LoopRail/nora/internal/domain"
 	"github.com/redis/go-redis/v9"
@@ -46,7 +47,7 @@ func (s *RedisBlockStore) SavePending(ctx context.Context, chainID int64, event 
 		return err
 	}
 
-	return s.redisClient.HSet(ctx, key, event.TxHash, data).Err()
+	return s.redisClient.HSet(ctx, key, pendingField(event.TxHash, event.LogIndex), data).Err()
 }
 
 func (s *RedisBlockStore) LoadPending(ctx context.Context, chainID int64) ([]domain.TransferEvent, error) {
@@ -69,24 +70,35 @@ func (s *RedisBlockStore) LoadPending(ctx context.Context, chainID int64) ([]dom
 	return events, nil
 }
 
-func (s *RedisBlockStore) DeletePending(ctx context.Context, chainID int64, txHash string) error {
+// DeletePending removes a pending event. The legacy field (tx hash only) is
+// removed too so entries written before log-index keying don't linger.
+func (s *RedisBlockStore) DeletePending(ctx context.Context, chainID int64, txHash string, logIndex uint) error {
 	key := fmt.Sprintf("chain:%d:pending", chainID)
 
-	return s.redisClient.HDel(ctx, key, txHash).Err()
+	return s.redisClient.HDel(ctx, key, pendingField(txHash, logIndex), txHash).Err()
 }
 
+// pendingField keys a pending event by tx hash and log index so several
+// transfers inside one transaction don't overwrite each other.
+func pendingField(txHash string, logIndex uint) string {
+	return fmt.Sprintf("%s:%d", txHash, logIndex)
+}
+
+// Stats returns the number of per-chain block-state hashes and pending sets.
+// It uses SCAN rather than KEYS so it never blocks Redis.
 func (s *RedisBlockStore) Stats(ctx context.Context) (blocks, pendingSets int64, err error) {
-	blockKeys, err := s.redisClient.Keys(ctx, "chain:*").Result()
-	if err != nil {
+	iter := s.redisClient.Scan(ctx, 0, "chain:*", 100).Iterator()
+	for iter.Next(ctx) {
+		if strings.HasSuffix(iter.Val(), ":pending") {
+			pendingSets++
+		} else {
+			blocks++
+		}
+	}
+	if err := iter.Err(); err != nil {
 		return 0, 0, err
 	}
-
-	pendingKeys, err := s.redisClient.Keys(ctx, "chain:*:pending").Result()
-	if err != nil {
-		return 0, 0, err
-	}
-
-	return int64(len(blockKeys)), int64(len(pendingKeys)), nil
+	return blocks, pendingSets, nil
 }
 
 func (s *RedisBlockStore) ClearChainState(ctx context.Context, chainID int64) error {

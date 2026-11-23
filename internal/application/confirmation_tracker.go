@@ -10,8 +10,8 @@ import (
 
 	"github.com/LoopRail/nora/internal/domain"
 	"github.com/LoopRail/nora/internal/infrastructure/config"
-	"github.com/LoopRail/nora/pkg/logger"
 	"github.com/LoopRail/nora/internal/ports"
+	"github.com/LoopRail/nora/pkg/logger"
 )
 
 const confirmationInterval = 10 * time.Second
@@ -97,7 +97,7 @@ func (ct *ConfirmationTracker) check(ctx context.Context, client *ethclient.Clie
 				"event", "reorg_detected",
 				"chain_id", ct.chain.ChainID, "tx", ev.TxHash,
 				"old_block_hash", ev.BlockHash, "new_block_hash", block.Hash().Hex())
-			if err := ct.store.DeletePending(ctx, ct.chain.ChainID, ev.TxHash); err != nil {
+			if err := ct.store.DeletePending(ctx, ct.chain.ChainID, ev.TxHash, ev.LogIndex); err != nil {
 				logger.Error("delete re-orged event failed", "event", "delete_error", "tx", ev.TxHash, "error", err)
 			}
 			continue
@@ -112,7 +112,7 @@ func (ct *ConfirmationTracker) check(ctx context.Context, client *ethclient.Clie
 			continue
 		}
 
-		if err := ct.store.DeletePending(ctx, ct.chain.ChainID, ev.TxHash); err != nil {
+		if err := ct.store.DeletePending(ctx, ct.chain.ChainID, ev.TxHash, ev.LogIndex); err != nil {
 			logger.Error("delete confirmed failed", "event", "delete_error", "tx", ev.TxHash, "error", err)
 		}
 
