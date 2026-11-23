@@ -340,7 +340,8 @@ func (e *EVMListener) handleLog(ctx context.Context, l ethtypes.Log) error {
 	if l.Removed || len(l.Topics) < 3 || l.Topics[0] != transferTopic {
 		return nil
 	}
-	if !e.isConfiguredToken(l.Address) {
+	tok, ok := e.tokenForEmitter(l.Address)
+	if !ok {
 		return nil
 	}
 
@@ -361,6 +362,13 @@ func (e *EVMListener) handleLog(ctx context.Context, l ethtypes.Log) error {
 		return nil
 	}
 
+	// Amounts are in the emitter's precision (Arc logs at 18 decimals while the
+	// token has 6); zero-value transfers are noise and a common poisoning trick.
+	amount := tok.ScaleEventAmount(new(big.Int).SetBytes(l.Data))
+	if amount.Sign() == 0 {
+		return nil
+	}
+
 	direction := domain.Outgoing
 	if isIncoming {
 		direction = domain.Incoming
@@ -370,10 +378,10 @@ func (e *EVMListener) handleLog(ctx context.Context, l ethtypes.Log) error {
 		TxHash:    l.TxHash.Hex(),
 		LogIndex:  l.Index,
 		ChainID:   e.chain.ChainID,
-		Token:     domain.Address(l.Address.Hex()),
+		Token:     domain.Address(common.HexToAddress(tok.Address).Hex()),
 		From:      from,
 		To:        to,
-		Amount:    new(big.Int).SetBytes(l.Data),
+		Amount:    amount,
 		BlockNum:  l.BlockNumber,
 		BlockHash: l.BlockHash.Hex(),
 		Direction: direction,
@@ -402,19 +410,27 @@ func (e *EVMListener) handleLog(ctx context.Context, l ethtypes.Log) error {
 	return nil
 }
 
-func (e *EVMListener) isConfiguredToken(addr common.Address) bool {
+// tokenForEmitter finds the configured token whose transfers are logged by addr.
+func (e *EVMListener) tokenForEmitter(addr common.Address) (domain.Token, bool) {
 	for _, tok := range e.chain.Tokens {
-		if common.HexToAddress(tok.Address) == addr {
-			return true
+		if common.HexToAddress(tok.EmitterAddress()) == addr {
+			return tok, true
 		}
 	}
-	return false
+	return domain.Token{}, false
 }
 
+// tokenAddresses returns the contracts to query logs from (deduplicated).
 func (e *EVMListener) tokenAddresses() []common.Address {
-	addrs := make([]common.Address, len(e.chain.Tokens))
-	for i, tok := range e.chain.Tokens {
-		addrs[i] = common.HexToAddress(tok.Address)
+	seen := make(map[common.Address]struct{}, len(e.chain.Tokens))
+	addrs := make([]common.Address, 0, len(e.chain.Tokens))
+	for _, tok := range e.chain.Tokens {
+		a := common.HexToAddress(tok.EmitterAddress())
+		if _, dup := seen[a]; dup {
+			continue
+		}
+		seen[a] = struct{}{}
+		addrs = append(addrs, a)
 	}
 	return addrs
 }

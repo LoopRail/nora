@@ -188,3 +188,88 @@ func TestIsArchiveLimitError(t *testing.T) {
 		t.Error("unrelated error matched")
 	}
 }
+
+const (
+	arcERC20   = "0x3600000000000000000000000000000000000000"
+	arcEmitter = "0xffffFFFfFFffffffffffffffFfFFFfffFFFfFFfE"
+)
+
+func newTestArc(reg *fakeRegistry) (*EVMListener, *fakeStore, *fakePub) {
+	st, pub := &fakeStore{}, &fakePub{}
+	chain := config.ChainConfig{ChainID: 5042, Name: "arc", Tokens: []domain.Token{{
+		Symbol: "USDC", Address: arcERC20, Decimals: 6, EventAddress: arcEmitter, EventDecimals: 18,
+	}}}
+	return NewEVMListener(chain, reg, pub, st, nil, false), st, pub
+}
+
+func logWithAmount(emitter, from, to string, amount *big.Int) ethtypes.Log {
+	l := transferLog(emitter, from, to)
+	l.Data = common.LeftPadBytes(amount.Bytes(), 32)
+	return l
+}
+
+func TestArc_NativeSendIsCountedFromSystemEmitterAndScaled(t *testing.T) {
+	l, _, pub := newTestArc(&fakeRegistry{addrs: map[string]bool{watched: true}})
+
+	// 2.5 USDC at the emitter's 18-decimal precision.
+	amount, _ := new(big.Int).SetString("2500000000000000000", 10)
+	if err := l.handleLog(context.Background(), logWithAmount(arcEmitter, other, watched, amount)); err != nil {
+		t.Fatal(err)
+	}
+	if pub.count() != 1 {
+		t.Fatalf("events = %d, want 1", pub.count())
+	}
+	ev := pub.first()
+	if ev.Amount.Int64() != 2_500_000 {
+		t.Errorf("amount = %s, want 2500000 (6 decimals)", ev.Amount)
+	}
+	if string(ev.Token) != common.HexToAddress(arcERC20).Hex() {
+		t.Errorf("token = %s, want the ERC-20 address, not the emitter", ev.Token)
+	}
+}
+
+func TestArc_ERC20LogIsIgnoredSoTransfersAreNotCountedTwice(t *testing.T) {
+	l, _, pub := newTestArc(&fakeRegistry{addrs: map[string]bool{watched: true}})
+
+	// A single ERC-20 transfer() emits one log from each contract; only the
+	// emitter's must count.
+	_ = l.handleLog(context.Background(), logWithAmount(arcEmitter, other, watched, big.NewInt(1_000_000_000_000)))
+	_ = l.handleLog(context.Background(), logWithAmount(arcERC20, other, watched, big.NewInt(1)))
+
+	if pub.count() != 1 {
+		t.Errorf("events = %d, want exactly 1", pub.count())
+	}
+}
+
+func TestArc_SubscriptionAndQueriesTargetTheEmitter(t *testing.T) {
+	l, _, _ := newTestArc(&fakeRegistry{})
+	addrs := l.tokenAddresses()
+	if len(addrs) != 1 || addrs[0] != common.HexToAddress(arcEmitter) {
+		t.Errorf("tokenAddresses = %v, want only the system emitter", addrs)
+	}
+}
+
+func TestEVMHandleLog_IgnoresZeroAndDustAmounts(t *testing.T) {
+	l, _, pub := newTestEVM(&fakeRegistry{addrs: map[string]bool{watched: true}})
+	_ = l.handleLog(context.Background(), logWithAmount(usdc, other, watched, big.NewInt(0)))
+	if pub.count() != 0 {
+		t.Error("zero-value transfer (address-poisoning pattern) must be ignored")
+	}
+
+	arc, _, arcPub := newTestArc(&fakeRegistry{addrs: map[string]bool{watched: true}})
+	_ = arc.handleLog(context.Background(), logWithAmount(arcEmitter, other, watched, big.NewInt(999_999_999_999))) // < 1e12
+	if arcPub.count() != 0 {
+		t.Error("sub-micro dust truncating to zero must be ignored")
+	}
+}
+
+func TestEVMTokenAddresses_DeduplicatesSharedEmitters(t *testing.T) {
+	l, _, _ := newTestEVM(&fakeRegistry{})
+	l.chain.Tokens = []domain.Token{
+		{Symbol: "A", Address: usdc, Decimals: 6},
+		{Symbol: "B", Address: other, Decimals: 6, EventAddress: usdc},
+	}
+	if got := l.tokenAddresses(); len(got) != 1 {
+		t.Errorf("tokenAddresses = %v, want 1 unique emitter", got)
+	}
+}
