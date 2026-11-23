@@ -7,9 +7,34 @@ import "time"
 // ---------------------------------------------------------------------------
 
 const (
-	NetworkEVM   = "evm"
-	NetworkSVM   = "svm"
-	NetworkOther = "other"
+	NetworkEVM     = "evm"
+	NetworkSVM     = "svm"
+	NetworkStellar = "stellar"
+	NetworkOther   = "other"
+)
+
+// ---------------------------------------------------------------------------
+// Chain IDs
+//
+// EVM chains use their real EIP-155 chain id. Every other network has no such
+// id, so it gets a fixed synthetic one inside the reserved range below. The
+// registry rejects EVM ids inside the range and non-EVM ids outside it, so the
+// two can never collide (Redis keys, the status API and metrics are all keyed
+// by chain id).
+// ---------------------------------------------------------------------------
+
+const (
+	NonEVMChainIDMin int64 = 800_000_000
+	NonEVMChainIDMax int64 = 899_999_999
+
+	ChainIDSolanaDevnet   int64 = 800_000_000
+	ChainIDSolanaMainnet  int64 = 800_000_001
+	ChainIDStellarTestnet int64 = 800_000_100
+	ChainIDStellarMainnet int64 = 800_000_101
+
+	// LegacyChainIDSolanaMainnet is the id Solana mainnet used before the
+	// reserved range existed; it collides with Ethereum mainnet.
+	LegacyChainIDSolanaMainnet int64 = 1
 )
 
 // ---------------------------------------------------------------------------

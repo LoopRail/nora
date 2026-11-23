@@ -13,20 +13,27 @@ import (
 type Address string
 type PrivateKey string
 
+// Type infers the network an address belongs to. Anything unrecognised falls
+// back to EVM.
 func (a Address) Type() NetworkType {
-	if len(a) == 0 {
+	str := string(a)
+	switch {
+	case common.IsHexAddress(str) && len(str) == 42 && str[0:2] == "0x":
 		return EVM
-	}
-
-	if len(a) == 42 && a[0:2] == "0x" {
-		return EVM
-	}
-
-	if len(a) == 44 && a[0] == '3' {
+	case IsStellarAccount(str) || IsStellarMuxed(str):
+		return Stellar
+	case IsSolanaAddress(str):
 		return SVM
 	}
-
 	return EVM
+}
+
+// IsSolanaAddress reports whether s is base58 for exactly 32 bytes.
+func IsSolanaAddress(s string) bool {
+	if len(s) < 32 || len(s) > 44 {
+		return false
+	}
+	return len(base58.Decode(s)) == 32
 }
 
 func AddressFromEVM(addr common.Address) Address {
