@@ -44,6 +44,7 @@ func (a *App) NewRootCmd() *cobra.Command {
 		a.newIndexerCmd(),
 		a.newAPICmd(),
 		a.newWatchCmd(),
+		a.newWalletCmd(),
 	)
 
 	return cmd
@@ -55,7 +56,24 @@ func (a *App) Close() {
 	}
 }
 
-func (a *App) loadConfig(_ *cobra.Command, _ []string) error {
+// skipsRedis reports whether cmd (or an ancestor) opted out of the Redis connection.
+func skipsRedis(cmd *cobra.Command) bool {
+	for c := cmd; c != nil; c = c.Parent() {
+		if c.Annotations[skipRedisAnnotation] == "true" {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) loadConfig(cmd *cobra.Command, _ []string) error {
+	// Commands whose stdout is data (e.g. `wallet address`) log to stderr.
+	logOut := io.Writer(os.Stdout)
+	if skipsRedis(cmd) {
+		logOut = cmd.ErrOrStderr()
+		logger.SetGlobal(logger.New(logger.Config{Level: logger.LevelInfo, Writers: []io.Writer{logOut}}))
+	}
+
 	logger.Info("loading config", "file", a.configFile)
 	cfg, err := config.LoadConfig(a.configFile)
 	if err != nil {
@@ -75,18 +93,16 @@ func (a *App) loadConfig(_ *cobra.Command, _ []string) error {
 	}
 	logger.SetGlobal(logger.New(logger.Config{
 		Level:   lvl,
-		Writers: []io.Writer{os.Stdout},
+		Writers: []io.Writer{logOut},
 		JSON:    a.Config.Indexer.LogJSON,
 	}))
 
 	logger.Info("config loaded", "chains", len(a.Config.Chain.Chains))
 
-	err = a.createRedisClient()
-	if err != nil {
-		return err
+	if skipsRedis(cmd) {
+		return nil
 	}
-
-	return nil
+	return a.createRedisClient()
 }
 
 func (a *App) createRedisClient() error {
