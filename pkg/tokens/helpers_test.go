@@ -2,8 +2,14 @@ package tokens_test
 
 import (
 	"os"
+	"path/filepath"
+	"regexp"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/gagliardetto/solana-go"
+
+	"github.com/LoopRail/nora/internal/domain"
 	"github.com/LoopRail/nora/internal/infrastructure/config"
 	"github.com/LoopRail/nora/pkg/tokens"
 )
@@ -145,5 +151,57 @@ base:
 	_, ok = chain.TokenBySymbol("USDT")
 	if ok {
 		t.Error("expected USDT not found, got true")
+	}
+}
+
+// The chain files we ship must parse and hold sane addresses. Secrets in
+// `${VAR:?}` placeholders are stubbed.
+func TestShippedChainConfigs(t *testing.T) {
+	for _, f := range []string{"mainnet.yaml", "testnet.yaml"} {
+		path := filepath.Join("..", "..", "config", f)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range regexp.MustCompile(`\$\{([A-Z_]+):\?`).FindAllStringSubmatch(string(raw), -1) {
+			t.Setenv(m[1], "test-key")
+		}
+
+		cfg, err := tokens.Load(path)
+		if err != nil {
+			t.Errorf("%s: %v", f, err)
+			continue
+		}
+		seenIDs := map[int64]string{}
+		for name, ch := range cfg.Chains {
+			if other, dup := seenIDs[ch.ChainID]; dup {
+				t.Errorf("%s: chain id %d used by %s and %s", f, ch.ChainID, other, name)
+			}
+			seenIDs[ch.ChainID] = name
+
+			if err := ch.RPC.Validate(); err != nil {
+				t.Errorf("%s/%s: %v", f, name, err)
+			}
+			if ch.Confirmations <= 0 {
+				t.Errorf("%s/%s: confirmations must be positive", f, name)
+			}
+			for _, tok := range ch.Tokens {
+				switch ch.NetworkType {
+				case domain.EVM:
+					if !common.IsHexAddress(tok.Address) {
+						t.Errorf("%s/%s: bad EVM token address %q", f, name, tok.Address)
+					}
+				case domain.SVM:
+					if _, err := solana.PublicKeyFromBase58(tok.Address); err != nil {
+						t.Errorf("%s/%s: bad SVM mint %q: %v", f, name, tok.Address, err)
+					}
+				default:
+					t.Errorf("%s/%s: unknown network type %q", f, name, ch.NetworkType)
+				}
+				if tok.Decimals == 0 {
+					t.Errorf("%s/%s: token %s has no decimals", f, name, tok.Symbol)
+				}
+			}
+		}
 	}
 }
