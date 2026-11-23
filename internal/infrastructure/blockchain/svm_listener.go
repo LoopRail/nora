@@ -44,6 +44,9 @@ const (
 	maxSigPages = 5
 )
 
+// sigFetchDelay spaces transaction fetches to stay under public RPC rate limits.
+var sigFetchDelay = 100 * time.Millisecond
+
 type retryEntry struct {
 	slot     uint64
 	attempts int
@@ -734,7 +737,7 @@ func (s *SVMListener) pollATA(ctx context.Context, client *rpc.Client, ata, mint
 		select {
 		case <-ctx.Done():
 			return len(sigs), detected, failed, ctx.Err()
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(sigFetchDelay):
 		}
 
 		status := domain.Pending
