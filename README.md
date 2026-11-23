@@ -26,13 +26,52 @@ nora
 
 ## Chains
 
-| Chain | Type | Network | Token |
-|-------|------|---------|-------|
-| Base | EVM | Mainnet (8453) | USDC |
-| Arbitrum | EVM | Mainnet | USDC |
-| Base Sepolia | EVM | Testnet (84532) | USDC |
-| Solana | SVM | Mainnet | USDC |
-| Solana Devnet | SVM | Devnet (800000000) | USDC |
+| Chain | Type | Network | Chain ID | Token |
+|-------|------|---------|----------|-------|
+| Base | EVM | Mainnet | 8453 | USDC |
+| Arbitrum | EVM | Mainnet | 42161 | USDC |
+| Celo | EVM | Mainnet | 42220 | USDC |
+| Celo Sepolia | EVM | Testnet | 11142220 | USDC |
+| Arc | EVM | Mainnet | 5042 | USDC |
+| Arc Testnet | EVM | Testnet | 5042002 | USDC |
+| Solana | SVM | Mainnet | 800000001 | USDC |
+| Solana Devnet | SVM | Devnet | 800000000 | USDC |
+| Stellar | Stellar | Public network | 800000101 | USDC |
+| Stellar Testnet | Stellar | Testnet | 800000100 | USDC |
+
+Chains are declared in `config/mainnet.yaml` and `config/testnet.yaml` and
+validated when the config loads (`config.ValidateChains`), so a bad entry fails
+startup with every problem listed.
+
+### Chain IDs
+
+EVM chains use their real EIP-155 id. Networks that have none (Solana, Stellar,
+...) get a fixed synthetic id inside the reserved range **800000000-899999999**
+(`internal/consts`). The registry rejects duplicate ids, EVM ids inside the
+reserved range, and non-EVM ids outside it. Ids key Redis state (`watched:<id>`,
+`chain:<id>`, `chain:<id>:pending`) and the status API.
+
+Solana mainnet used to be `1`, which is Ethereum's id. On startup the indexer
+renames that state to `800000001` (`persistence.MigrateChainID`). It only does
+so when the new id is configured and `1` is not, never clobbers existing data,
+and is safe to re-run.
+
+### Per-chain notes
+
+- **Arc**: USDC is the native gas token. A plain native send logs only from the
+  system emitter (`0xffff...fffE`, 18 decimals), while an ERC-20 `transfer()`
+  logs from both it and the ERC-20 interface (`0x3600...0000`, 6 decimals).
+  Tokens can set `event_address` / `event_decimals`; the listener then tracks
+  the emitter, scales amounts back to the token's decimals and counts each
+  movement once. Finality is deterministic, so `confirmations: 1`.
+- **Stellar**: `rpc.http` is a Horizon server and the token `address` is the
+  USDC *issuer*. Deposits normally go to a shared account and are told apart
+  by memo or muxed (`M...`) address, so the watched set holds the deposit
+  accounts (`G...`) and each event carries a `memo` (the muxed id if present,
+  otherwise the transaction memo). Ledgers are final once closed, so events are
+  published as `confirmed` directly. Only classic `payment` and path-payment
+  operations are tracked; Soroban contract transfers are not.
+- **Zero-value transfers** are ignored on EVM (address-poisoning noise).
 
 ## Quick Start
 
@@ -84,6 +123,9 @@ docker compose exec redis redis-cli SADD watched:84532 "0xYOUR_ADDRESS"
 
 # SVM
 docker compose exec redis redis-cli SADD watched:800000000 "YOUR_SOLANA_ADDRESS"
+
+# Stellar: the shared deposit ACCOUNT (G...); users are told apart by memo / muxed id
+docker compose exec redis redis-cli SADD watched:800000100 "GYOUR_DEPOSIT_ACCOUNT"
 ```
 
 ## Dashboard
