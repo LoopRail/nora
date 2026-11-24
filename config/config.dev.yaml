@@ -52,6 +52,15 @@ wallet:
     private_key_field: ${MASTER_WALLET_PRIVATE_KEY_FIELD:-private_key}
     mnemonic_field: ${MASTER_WALLET_MNEMONIC_FIELD:-}
 
+# Internal ledger (Blnk). api_key can be a vault reference, e.g. vault:nora/ledger#api_key
+# (needs storage.vault.enabled). Verify with `nora ledger check`.
+ledger:
+  enabled: ${LEDGER_ENABLED:-false}
+  host: ${LEDGER_HOST:-http://localhost:5001}
+  api_key: ${LEDGER_API_KEY:-}
+  timeout_seconds: ${LEDGER_TIMEOUT_SECONDS:-30}
+  customer_ledger_id: ${LEDGER_CUSTOMER_LEDGER_ID:-}
+
 observability:
   sentry:
     enabled: ${SENTRY_ENABLED:-false}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LoopRail/nora/pkg/blnk"
 	"github.com/LoopRail/nora/pkg/vault"
 	"github.com/emperorsixpacks/yamlx"
 )
@@ -21,7 +22,18 @@ type AppConfig struct {
 	Chain         TokensConfig        `yaml:"chain,required"`
 	Indexer       IndexerConfig       `yaml:"indexer,required"`
 	Wallet        WalletConfig        `yaml:"wallet,omitempty"`
+	Ledger        LedgerConfig        `yaml:"ledger,omitempty"`
 	Observability ObservabilityConfig `yaml:"observability,omitempty"`
+}
+
+// LedgerConfig connects nora to its internal Blnk ledger. The connection
+// settings are blnk.Config's (enabled, host, api_key, timeout_seconds); api_key
+// may be a `vault:path#field` reference so the key stays out of the config.
+type LedgerConfig struct {
+	blnk.Config `yaml:",inline"`
+
+	// CustomerLedgerID is the id of the ledger customer wallet balances live in.
+	CustomerLedgerID string `yaml:"customer_ledger_id,omitempty"`
 }
 
 // WalletConfig says where the wallet secrets live. Nothing here is a secret:
@@ -204,6 +216,10 @@ func LoadConfig(path string) (AppConfig, error) {
 		return AppConfig{}, fmt.Errorf("Config file is not valid: %w", err)
 	}
 
+	if err := config.checkLedgerSecret(); err != nil {
+		return AppConfig{}, err
+	}
+
 	// Resolve `vault:` references first: RPC URLs may be nothing but a reference
 	// until then, so validating earlier would reject them.
 	if config.Storage.Vault.Enabled {
@@ -216,7 +232,31 @@ func LoadConfig(path string) (AppConfig, error) {
 		return AppConfig{}, fmt.Errorf("invalid chain registry:\n%w", err)
 	}
 
+	if config.Ledger.Enabled {
+		if err := config.Ledger.Validate(); err != nil {
+			return AppConfig{}, fmt.Errorf("invalid ledger config: %w", err)
+		}
+	}
+
 	return config, nil
+}
+
+// checkLedgerSecret fails early and clearly when the ledger api_key points at
+// Vault but Vault is switched off, instead of sending "vault:..." as the key.
+func (c *AppConfig) checkLedgerSecret() error {
+	if c.Ledger.Enabled && strings.Contains(c.Ledger.APIKey, vault.RefPrefix) && !c.Storage.Vault.Enabled {
+		return errors.New("ledger.api_key is a vault reference but storage.vault is disabled")
+	}
+	return nil
+}
+
+// OpenLedger builds the Blnk client. It fails if the ledger is disabled so
+// callers that need it can't silently run without one.
+func (c *AppConfig) OpenLedger() (*blnk.Client, error) {
+	if !c.Ledger.Enabled {
+		return nil, errors.New("ledger is disabled (set ledger.enabled)")
+	}
+	return blnk.New(c.Ledger.Config, blnk.WithUserAgent("nora"))
 }
 
 // OpenVault connects to the configured Vault. It fails if Vault is disabled so
@@ -228,7 +268,7 @@ func (c *AppConfig) OpenVault(ctx context.Context) (*vault.Client, error) {
 	return vault.New(ctx, c.Storage.Vault)
 }
 
-// resolveVaultSecrets replaces `vault:` references in the chain RPC endpoints.
+// resolveVaultSecrets replaces `vault:` references in the chain RPC endpoints and the ledger api_key.
 func (c *AppConfig) resolveVaultSecrets() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -236,6 +276,10 @@ func (c *AppConfig) resolveVaultSecrets() error {
 	client, err := c.OpenVault(ctx)
 	if err != nil {
 		return err
+	}
+
+	if c.Ledger.APIKey, err = vault.ResolveRefs(ctx, client, c.Ledger.APIKey); err != nil {
+		return fmt.Errorf("ledger api_key: %w", err)
 	}
 
 	for name, chain := range c.Chain.Chains {

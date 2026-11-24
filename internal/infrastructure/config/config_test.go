@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -208,5 +209,48 @@ func TestShippedConfigs_DefaultsKeepVaultOffAndMasterPathSet(t *testing.T) {
 	}
 	if cfg.Wallet.Master.SecretPath != "nora/master-wallet" || cfg.Wallet.Master.MnemonicField != "" {
 		t.Errorf("master defaults = %+v", cfg.Wallet.Master)
+	}
+}
+
+func sprint(a any) string  { return fmt.Sprint(a) }
+func sprintv(a any) string { return fmt.Sprintf("%v %+v %#v", a, a, a) }
+
+func TestShippedConfigs_ExposeLedgerSettings(t *testing.T) {
+	configDir := filepath.Join("..", "..", "..", "config")
+	for _, f := range []string{"mainnet.yaml", "testnet.yaml"} {
+		raw, _ := os.ReadFile(filepath.Join(configDir, f))
+		for _, m := range regexp.MustCompile(`\$\{([A-Z_]+):\?`).FindAllStringSubmatch(string(raw), -1) {
+			t.Setenv(m[1], "test-key")
+		}
+	}
+	t.Setenv("LEDGER_ENABLED", "true")
+	t.Setenv("LEDGER_HOST", "https://blnk.example:5001")
+	t.Setenv("LEDGER_API_KEY", "ledger-secret")
+	t.Setenv("LEDGER_TIMEOUT_SECONDS", "7")
+	t.Setenv("LEDGER_CUSTOMER_LEDGER_ID", "ldg_customers")
+
+	for _, name := range []string{"config.dev.yaml", "config.staging.yaml", "config.prod.yaml"} {
+		cfg, err := LoadConfig(filepath.Join(configDir, name))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		l := cfg.Ledger
+		if !l.Enabled || l.Host != "https://blnk.example:5001" || l.APIKey != "ledger-secret" || l.TimeoutSeconds != 7 || l.CustomerLedgerID != "ldg_customers" {
+			t.Errorf("%s: ledger = %+v", name, l)
+		}
+	}
+
+	// Defaults: off, so nothing changes for deployments that don't use the ledger.
+	for _, k := range []string{"LEDGER_ENABLED", "LEDGER_HOST", "LEDGER_API_KEY", "LEDGER_TIMEOUT_SECONDS", "LEDGER_CUSTOMER_LEDGER_ID"} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+	cfg, err := LoadConfig(filepath.Join(configDir, "config.dev.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Ledger.Enabled || cfg.Ledger.Host != "http://localhost:5001" || cfg.Ledger.TimeoutSeconds != 30 {
+		t.Errorf("defaults = %+v", cfg.Ledger)
 	}
 }
