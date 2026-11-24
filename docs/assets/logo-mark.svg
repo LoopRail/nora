@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="nora">
+  <title>nora</title>
+  <defs>
+    <linearGradient id="flow" x1="30" y1="30" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#34d399"/>
+      <stop offset="1" stop-color="#60a5fa"/>
+    </linearGradient>
+    <linearGradient id="tile" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#101827"/>
+      <stop offset="1" stop-color="#070b13"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="124" height="124" rx="30" fill="url(#tile)"/>
+  <rect x="2.75" y="2.75" width="122.5" height="122.5" rx="29.25" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.5"/>
+  <!-- one flowing path: up the left stem, over the arch, down the right stem -->
+  <path d="M44 82V40M44 62C44 48.5 54 40 66.5 40C79 40 88 48.5 88 62V82"
+        fill="none" stroke="url(#flow)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- the two nodes the value moves between -->
+  <circle cx="44" cy="95" r="8.5" fill="#070b13" stroke="url(#flow)" stroke-width="5.5"/>
+  <circle cx="88" cy="95" r="8.5" fill="#070b13" stroke="url(#flow)" stroke-width="5.5"/>
+</svg>

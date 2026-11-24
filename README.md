@@ -1,4 +1,10 @@
-# nora
+<h1 align="center">
+  <img src="docs/assets/logo.svg" alt="nora" width="360">
+</h1>
+
+<p align="center">
+  <b>Multi-chain USDC deposit indexer and wallet backend.</b>
+</p>
 
 Multi-chain USDC deposit indexer and wallet backend. It watches **EVM** (Base,
 Arbitrum, Celo, Arc), **Solana** and **Stellar** for USDC transfers to your
@@ -451,6 +457,7 @@ nora
 │   ├── loki/                  # Direct log push to Loki
 │   └── sentry/                # Error tracking
 ├── config/                    # Chain and environment configs
+├── docs/assets/               # Logo (logo.svg, logo-mark.svg)
 ├── docker/                    # Dockerfiles (prod, dev, grafana)
 └── scripts/                   # start/stop/logs, smoke-solana.sh, vault-seed.sh
 ```

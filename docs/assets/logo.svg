@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 128" width="440" height="128" role="img" aria-label="nora">
+  <title>nora</title>
+  <defs>
+    <linearGradient id="flow" x1="30" y1="30" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#34d399"/>
+      <stop offset="1" stop-color="#60a5fa"/>
+    </linearGradient>
+    <linearGradient id="tile" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#101827"/>
+      <stop offset="1" stop-color="#070b13"/>
+    </linearGradient>
+    <!-- mid-tones so the wordmark reads on both light and dark pages -->
+    <linearGradient id="word" x1="168" y1="0" x2="412" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#059669"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+  </defs>
+
+  <!-- mark -->
+  <rect x="2" y="2" width="124" height="124" rx="30" fill="url(#tile)"/>
+  <rect x="2.75" y="2.75" width="122.5" height="122.5" rx="29.25" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.5"/>
+  <path d="M44 82V40M44 62C44 48.5 54 40 66.5 40C79 40 88 48.5 88 62V82"
+        fill="none" stroke="url(#flow)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="44" cy="95" r="8.5" fill="#070b13" stroke="url(#flow)" stroke-width="5.5"/>
+  <circle cx="88" cy="95" r="8.5" fill="#070b13" stroke="url(#flow)" stroke-width="5.5"/>
+
+  <!-- wordmark "nora": geometric monoline letters drawn as strokes, so no font is needed -->
+  <g transform="translate(172 38)" fill="none" stroke="url(#word)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+    <!-- n -->
+    <path d="M0 52V0M0 20C0 6 9 0 22 0C35 0 44 7 44 21V52"/>
+    <!-- o -->
+    <circle cx="96" cy="26" r="26"/>
+    <!-- r -->
+    <path d="M148 52V0M148 22C148 8 158 0 172 0"/>
+    <!-- a -->
+    <circle cx="220" cy="26" r="26"/>
+    <path d="M246 0V52"/>
+  </g>
+</svg>
