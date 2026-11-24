@@ -1,28 +1,103 @@
 # nora
 
-Multi-chain USDC deposit indexer. Monitors EVM (Base, Arbitrum) and SVM (Solana) chains for ERC-20/SPL token transfers to watched addresses.
+Multi-chain USDC deposit indexer and wallet backend. It watches **EVM** (Base,
+Arbitrum, Celo, Arc), **Solana** and **Stellar** for USDC transfers to your
+addresses, tracks them from pending to confirmed, and is built around an
+internal ledger ([Blnk](https://blnkfinance.com)) with secrets kept in
+[HashiCorp Vault](https://www.vaultproject.io) or [Infisical](https://infisical.com).
 
-## Architecture
+## Contents
+
+- [Quick start](#quick-start)
+- [Commands](#commands)
+- [How it works](#how-it-works)
+- [Chains](#chains)
+- [Watched addresses](#watched-addresses)
+- [Configuration](#configuration)
+- [Secrets: Vault, Infisical and the master wallet](#secrets)
+  - [Vault and the master wallet](#vault-and-the-master-wallet)
+  - [Infisical (secrets as environment variables)](#infisical-secrets-as-environment-variables)
+- [Ledger (Blnk)](#ledger-blnk)
+- [Operations](#operations) (dashboard, services, observability)
+- [Project layout](#project-layout)
+- [Development](#development)
+
+## Quick start
+
+Everything runs in Docker, or directly with Go if you have Redis.
+
+```bash
+# Docker: production-style, detached
+./scripts/start.sh --prod
+
+# Docker: development with hot reload (Air)
+./scripts/start.sh --dev
+
+./scripts/logs.sh      # follow logs
+./scripts/stop.sh      # stop everything
+```
+
+Without Docker (needs a Redis; set `REDIS_HOST` / `REDIS_PORT`):
+
+```bash
+go run ./cmd/nora watch add 800000000 YOUR_SOLANA_ADDRESS   # something to watch
+go run ./cmd/nora indexer                                   # uses config/config.dev.yaml
+```
+
+The default config targets testnets and needs a `HELIUS_API_KEY` (Solana devnet
+RPC): put it in `config/.env.dev` (gitignored) or export it. Open
+<http://localhost:9090> for the status dashboard.
+
+To try Solana against real devnet with a throwaway Redis:
+`scripts/smoke-solana.sh <wallet-address>`, then send devnet USDC to that wallet
+(<https://faucet.circle.com>).
+
+## Commands
 
 ```
-nora
-├── cmd/nora/          # CLI entrypoint (indexer, api)
-├── internal/
-│   ├── application/   # Chain indexer orchestration, confirmation tracker
-│   ├── blockchain/    # EVM + SVM listeners
-│   ├── config/        # YAML config with env vars, includes, conditionals
-│   ├── domain/        # Transfer events, addresses, tokens
-│   ├── http/          # Health server with HTMX dashboard
-│   └── persistence/   # Redis block store + address registry
-├── pkg/
-│   ├── grafana/       # Auto-generate per-chain dashboards via API
-│   ├── logger/        # Structured slog with ANSI colors + JSON mode
-│   ├── loki/          # Direct log push to Loki (no Promtail)
-│   └── sentry/        # Error tracking
-├── config/            # Chain configs, env files
-├── docker/            # Dockerfiles (prod, dev, grafana)
-└── scripts/           # Start/stop/logs scripts
+nora [command] [-c config.yaml] [--infisical]
 ```
+
+| Command | What it does |
+|---------|--------------|
+| `nora indexer [--reset]` | Run the indexer for every configured chain plus the health server. `--reset` clears all chain state (cursors, pending events) and re-indexes from the current head. |
+| `nora watch add <chain_id> <address>` | Start watching an address. |
+| `nora watch list <chain_id>` | List watched addresses for a chain. |
+| `nora watch rm <chain_id> <address>` | Stop watching an address. |
+| `nora wallet address` | Read the master wallet from Vault and print its address (never the key). Needs no Redis. |
+| `nora ledger check` | Verify the Blnk connection, API key and customer ledger. Needs no Redis. |
+| `nora api` | Not implemented yet. |
+
+Global flags: `-c/--config` (default `config/config.dev.yaml`) and `--infisical`
+(load secrets from Infisical first, see [below](#infisical-secrets-as-environment-variables)).
+Commands that print data (`wallet address`, `ledger check`) write results to
+stdout and logs to stderr, so they are safe to script.
+
+## How it works
+
+Each chain has a listener that finds transfers of the configured tokens to or
+from a **watched address**. Detected transfers become a `TransferEvent`, first
+as `pending`, then as `confirmed`.
+
+| Chain type | Detection | Confirmation |
+|------------|-----------|--------------|
+| **EVM** | WebSocket log subscription limited to the token contracts, plus a gap fill (`eth_getLogs`) every 30s and on reconnect. Without a `wss` endpoint it polls every 12s. | After `confirmations` blocks; a re-org check compares the stored block hash and drops events whose block changed. |
+| **Solana** | One WebSocket `logsSubscribe` per watched token account (kept in sync with the watch list), plus a signature scan every 30s that covers disconnects, missed messages and failed fetches. Without a `wss` endpoint it polls (every 400ms while addresses are watched). | A tracker checks `getSignatureStatuses` every 10s: finalized becomes confirmed; failed or vanished transactions are dropped. |
+| **Stellar** | Polls Horizon payments for the watched deposit accounts about every 5s. | Immediate: a closed ledger is final. |
+
+Things worth knowing:
+
+- **State lives in Redis**, not in the process: `watched:<chain_id>` (set of
+  addresses), `chain:<chain_id>` (the `last_block` cursor) and
+  `chain:<chain_id>:pending` (events awaiting confirmation). A fresh listener
+  starts at the current head; it does not backfill history.
+- **Delivery is at-least-once.** After a restart the last scan window may be
+  re-read, so consumers should de-duplicate on `tx_hash` + `log_index`.
+- **Cursors only advance when everything in the cycle succeeded**, so a failed
+  fetch is retried rather than skipped.
+- **Events are published to an in-process channel.** Today a logging processor
+  consumes them; recording them in the ledger is the next step.
+- Amounts are integers in the token's smallest unit (USDC: 6 decimals; 7 on Stellar).
 
 ## Chains
 
@@ -39,17 +114,18 @@ nora
 | Stellar | Stellar | Public network | 800000101 | USDC |
 | Stellar Testnet | Stellar | Testnet | 800000100 | USDC |
 
-Chains are declared in `config/mainnet.yaml` and `config/testnet.yaml` and
-validated when the config loads (`config.ValidateChains`), so a bad entry fails
-startup with every problem listed.
+Chains are declared in `config/mainnet.yaml` and `config/testnet.yaml` (which one
+is used depends on `env.network`) and are validated when the config loads
+(`config.ValidateChains`), so a bad entry fails startup with every problem listed.
+To add a chain, add an entry to the right file.
 
 ### Chain IDs
 
 EVM chains use their real EIP-155 id. Networks that have none (Solana, Stellar,
 ...) get a fixed synthetic id inside the reserved range **800000000-899999999**
 (`internal/consts`). The registry rejects duplicate ids, EVM ids inside the
-reserved range, and non-EVM ids outside it. Ids key Redis state (`watched:<id>`,
-`chain:<id>`, `chain:<id>:pending`) and the status API.
+reserved range, and non-EVM ids outside it. Ids key the Redis state and the
+status API.
 
 Solana mainnet used to be `1`, which is Ethereum's id. On startup the indexer
 renames that state to `800000001` (`persistence.MigrateChainID`). It only does
@@ -68,65 +144,72 @@ and is safe to re-run.
   USDC *issuer*. Deposits normally go to a shared account and are told apart
   by memo or muxed (`M...`) address, so the watched set holds the deposit
   accounts (`G...`) and each event carries a `memo` (the muxed id if present,
-  otherwise the transaction memo). Ledgers are final once closed, so events are
-  published as `confirmed` directly. Only classic `payment` and path-payment
+  otherwise the transaction memo). Only classic `payment` and path-payment
   operations are tracked; Soroban contract transfers are not.
-- **Zero-value transfers** are ignored on EVM (address-poisoning noise).
+- **Solana**: matching is done on each wallet's USDC *token account*, since SPL
+  transfers reference token accounts rather than wallets. For a watched side,
+  `from`/`to` in the event is the owner wallet.
+- **EVM**: zero-value transfers are ignored (address-poisoning noise), as are
+  transfers from tokens that are not configured.
 
-## Quick Start
-
-### Production
-
-```bash
-./scripts/start.sh --prod
-```
-
-### Development (hot reload with Air)
+## Watched addresses
 
 ```bash
-./scripts/start.sh --dev
+go run ./cmd/nora watch add 84532 0xYOUR_ADDRESS               # EVM
+go run ./cmd/nora watch add 800000000 YOUR_SOLANA_ADDRESS      # Solana
+go run ./cmd/nora watch add 800000100 GYOUR_DEPOSIT_ACCOUNT    # Stellar: the shared deposit ACCOUNT (G...)
+go run ./cmd/nora watch list 800000000
 ```
 
-### Stop
-
-```bash
-./scripts/stop.sh
-```
-
-### Logs
-
-```bash
-./scripts/logs.sh
-```
+Under the hood this is a Redis set, so
+`redis-cli SADD watched:<chain_id> <address>` works too. EVM addresses are stored
+lower-cased; Solana and Stellar addresses are case-sensitive and stored as given.
+Running listeners pick up changes without a restart (Solana within ~15s).
 
 ## Configuration
 
-Config lives in `config/config.dev.yaml`. Uses conditional includes:
+Config lives in `config/config.{dev,staging,prod}.yaml`. The files use `${VAR:-default}`
+placeholders, an optional secrets file, and a conditional include that picks the
+chain file by network:
 
 ```yaml
-!env? .env.dev
+!env? .env.dev            # optional file of VAR=value lines, next to the config (gitignored)
+
 env:
-  network: testnet
+  environment: dev
+  network: testnet        # testnet | mainnet
 
-chain: !if $network == "testnet" !include testnet.yaml else !include mainnet.yaml
+chain: !if $env.network == "testnet" !include testnet.yaml else !include mainnet.yaml
 ```
 
-Add a new chain by editing the relevant `testnet.yaml` or `mainnet.yaml`.
+Sections: `env`, `server`, `chain`, `indexer`, `storage` (redis, database, vault),
+`wallet`, `ledger`, `observability` (sentry, grafana, loki).
 
-## Watched Addresses
+**Where a value comes from**, highest priority first:
 
-Register deposit addresses in Redis:
+1. `config/.env.<environment>` (e.g. `config/.env.dev`) — **this file overrides real
+   environment variables**, so keep only machine-local values in it
+2. the process environment (including anything loaded from [Infisical](#infisical-secrets-as-environment-variables))
+3. the `${VAR:-default}` default in the YAML
 
-```bash
-# EVM
-docker compose exec redis redis-cli SADD watched:84532 "0xYOUR_ADDRESS"
+(`${VAR:?}` makes a value mandatory.) Key variables:
 
-# SVM
-docker compose exec redis redis-cli SADD watched:800000000 "YOUR_SOLANA_ADDRESS"
+| Area | Variables |
+|------|-----------|
+| Server / indexer | `SERVER_HOST`, `SERVER_PORT`, `INDEXER_HEALTH_ADDR` (`:9090`), `INDEXER_LOG_LEVEL` (`info`), `INDEXER_LOG_JSON` |
+| Redis | `REDIS_HOST`, `REDIS_PORT`, `REDIS_EXTERNAL_ADDR` |
+| Postgres | `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_EXTERNAL_ADDR` |
+| Chain RPC | `HELIUS_API_KEY` (testnet Solana devnet) |
+| Vault | `VAULT_ENABLED`, `VAULT_ADDRESS`, `VAULT_TOKEN`, `VAULT_MOUNT`, `VAULT_KV_VERSION`, `VAULT_NAMESPACE`, `VAULT_CACERT`, `VAULT_TIMEOUT_SECONDS`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`, `VAULT_APPROLE_MOUNT` |
+| Master wallet | `MASTER_WALLET_SECRET_PATH`, `MASTER_WALLET_PRIVATE_KEY_FIELD`, `MASTER_WALLET_MNEMONIC_FIELD` |
+| Ledger | `LEDGER_ENABLED`, `LEDGER_HOST`, `LEDGER_API_KEY`, `LEDGER_TIMEOUT_SECONDS`, `LEDGER_CUSTOMER_LEDGER_ID` |
+| Observability | `SENTRY_ENABLED`, `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_TRACES_SAMPLE_RATE`, `GRAFANA_API_ENABLED`, `GRAFANA_URL`, `GRAFANA_API_KEY`, `LOKI_ENABLED`, `LOKI_URL` |
+| Infisical | `INFISICAL_*`, read **before** the config (see [below](#infisical-secrets-as-environment-variables)) |
 
-# Stellar: the shared deposit ACCOUNT (G...); users are told apart by memo / muxed id
-docker compose exec redis redis-cli SADD watched:800000100 "GYOUR_DEPOSIT_ACCOUNT"
-```
+RPC URLs often embed API keys, so logs and validation errors show only
+`scheme://host`.
+
+<a id="secrets"></a>
 
 ## Vault and the master wallet
 
@@ -168,13 +251,14 @@ go run ./cmd/nora wallet address             # prints the pool wallet address, n
 location are right. It needs Vault but not Redis, prints only the address on
 stdout (logs go to stderr), and never prints the key.
 
-RPC URLs can also reference secrets, e.g. `http: "https://rpc.example/v2/vault:rpc/base#key"`
-(`vault:path#field`, or shorthand `vault:secret/field`; field defaults to `value`).
+RPC URLs and the ledger API key can also reference secrets, e.g.
+`http: "https://rpc.example/v2/vault:rpc/base#key"` (`vault:path#field`, or shorthand
+`vault:secret/field`; the field defaults to `value`).
 
 ### Reusing the vault package in another repo
 
 `pkg/vault` imports nothing from nora. Embed its config in yours, accept the
-small `Reader` interface, and use `vaulttest.NewMemory` (test-only) in tests:
+small `Reader` interface, and use `vaulttest.NewMemory` (a test-only fake) in tests:
 
 ```go
 type Config struct {
@@ -205,6 +289,54 @@ any string.
 therefore gives different addresses there. This is pinned by
 `TestHDDerivation_PinnedCurrentAddresses`; do not change the path without a
 migration, or already-issued deposit addresses stop being derivable.
+
+## Infisical (secrets as environment variables)
+
+If your secrets live in [Infisical](https://infisical.com), nora can load them
+into the environment **before the config file is read**, so the `${VAR}`
+placeholders in `config/*.yaml` (`LEDGER_API_KEY`, `HELIUS_API_KEY`,
+`REDIS_HOST`, ...) are filled from Infisical, the same job `infisical run` does.
+
+```bash
+export INFISICAL_ENABLED=true            # or pass --infisical
+export INFISICAL_PROJECT_ID=...
+export INFISICAL_ENVIRONMENT=prod        # environment slug (default dev)
+export INFISICAL_SECRET_PATH=/,/nora     # folders to load; later ones win (default /)
+export INFISICAL_TOKEN=...               # a machine-identity access token ...
+#   ... or Universal Auth:
+# export INFISICAL_UNIVERSAL_AUTH_CLIENT_ID=... INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET=...
+# export INFISICAL_DOMAIN=https://eu.infisical.com   # EU cloud or self-hosted (default https://app.infisical.com)
+go run ./cmd/nora indexer
+```
+
+These settings come from the environment (or the flag), not the config file,
+because the config hasn't been read yet; the names match the Infisical CLI.
+
+- **Off unless enabled, and it fails closed.** If Infisical is enabled but
+  unreachable, misconfigured or rejects the credentials, startup stops instead
+  of running with missing secrets.
+- **Existing environment variables win** over Infisical by default, so CI and
+  compose overrides keep working. Set `INFISICAL_OVERRIDE_ENV=true` for the
+  CLI's behaviour (Infisical wins). Note that a value in `config/.env.<env>`
+  still beats both (see [Configuration](#configuration)). Shell-critical names
+  (`PATH`, `HOME`, `USER`, `SHELL`, `XDG_*`, `LC_*`, ...) are never touched, and
+  secret names that aren't valid variable names are skipped and reported by name.
+- **Credentials are scrubbed**: the token and client secret are removed from the
+  process environment right after login. Logs list counts and names, never values.
+- A secret whose value is hidden from the identity is an error, not an empty variable.
+- Secret references (`${OTHER}`) and imports are expanded by Infisical; folder
+  secrets override imported ones.
+
+`pkg/vault/infisical` also implements `vault.Reader` (a folder is a "secret", the
+secret names are its fields), so it plugs into anything written for
+`pkg/vault`, e.g. `vault.ResolveRefs`, and it is reusable in other repos:
+
+```go
+cfg := infisical.ConfigFromEnv(os.LookupEnv)       // or embed infisical.Config in your own config
+c, err := infisical.New(ctx, cfg)                  // logs in (Universal Auth) and renews when the token expires
+res, err := c.LoadEnv(ctx)                         // export as env vars; res lists NAMES only
+v, err := c.GetSecretValue(ctx, "/nora", "LEDGER_API_KEY")
+```
 
 ## Ledger (Blnk)
 
@@ -260,91 +392,86 @@ Design notes:
   inflight commit/void), balance monitors (create/get), metadata and health.
   Not yet: search, snapshots, reconciliation, hooks and API-key management
   (their endpoints differ between Blnk versions; add them against your version).
+- Blnk itself is not part of this repo's `docker-compose.yml` yet.
 
-## Infisical (secrets as environment variables)
+## Operations
 
-If your secrets live in [Infisical](https://infisical.com), nora can load them
-into the environment **before the config file is read**, so the `${VAR}`
-placeholders in `config/*.yaml` (`LEDGER_API_KEY`, `HELIUS_API_KEY`,
-`REDIS_HOST`, ...) are filled from Infisical, the same job `infisical run` does.
+### Dashboard
 
-```bash
-export INFISICAL_ENABLED=true            # or pass --infisical
-export INFISICAL_PROJECT_ID=...
-export INFISICAL_ENVIRONMENT=prod        # environment slug (default dev)
-export INFISICAL_SECRET_PATH=/,/nora     # folders to load; later ones win (default /)
-export INFISICAL_TOKEN=...               # a machine-identity access token ...
-#   ... or Universal Auth:
-# export INFISICAL_UNIVERSAL_AUTH_CLIENT_ID=... INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET=...
-# export INFISICAL_DOMAIN=https://eu.infisical.com   # EU cloud or self-hosted (default https://app.infisical.com)
-go run ./cmd/nora indexer
-```
+Visit `localhost:9090` for the HTMX status dashboard (it also serves `/health`,
+`/api/status` as JSON and `/api/chains`):
 
-These settings come from the environment (or the flag), not the config file,
-because the config hasn't been read yet; the names match the Infisical CLI.
-
-- **Off unless enabled, and it fails closed.** If Infisical is enabled but
-  unreachable, misconfigured or rejects the credentials, startup stops instead
-  of running with missing secrets.
-- **Existing environment variables win** by default, so CI and compose
-  overrides keep working. Set `INFISICAL_OVERRIDE_ENV=true` for the CLI's
-  behaviour (Infisical wins). Shell-critical names (`PATH`, `HOME`, `USER`,
-  `SHELL`, `XDG_*`, `LC_*`, ...) are never touched, and secret names that
-  aren't valid variable names are skipped and reported by name.
-- **Credentials are scrubbed**: the token and client secret are removed from the
-  process environment right after login. Logs list counts and names, never values.
-- A secret whose value is hidden from the identity is an error, not an empty variable.
-- Secret references (`${OTHER}`) and imports are expanded by Infisical; folder
-  secrets override imported ones.
-
-`pkg/vault/infisical` also implements `vault.Reader` (a folder is a "secret", the
-secret names are its fields), so it plugs into anything written for
-`pkg/vault`, e.g. `vault.ResolveRefs`, and it is reusable in other repos:
-
-```go
-cfg := infisical.ConfigFromEnv(os.LookupEnv)       // or embed infisical.Config in your own config
-c, err := infisical.New(ctx, cfg)                  // logs in (Universal Auth) and renews when the token expires
-res, err := c.LoadEnv(ctx)                         // export as env vars; res lists NAMES only
-v, err := c.GetSecretValue(ctx, "/nora", "LEDGER_API_KEY")
-```
-
-## Dashboard
-
-Visit `localhost:9090` for the HTMX status dashboard showing:
 - Per-chain status (running / scanning / error / stopped)
 - Head block vs indexed block
 - Sync status (synced / X blocks behind)
 
-## Services
+### Services (docker compose)
 
-| Service | Port | Description |
-|---------|------|-------------|
-| Indexer | 9090 | Health dashboard + metrics |
-| Redis | 6380 | Block store + address registry |
-| PostgreSQL | 5433 | (available for future use) |
+| Service | Host port | Description |
+|---------|-----------|-------------|
+| Indexer | 9090 | Health dashboard (`indexer-dev` on 9091 with `--profile dev`) |
+| Redis | 6380 | Cursors, pending events, watched addresses |
+| PostgreSQL | 5433 | Available for the wallet/ledger schema (not used by the indexer yet) |
 | Loki | 3100 | Log aggregation |
-| Grafana | 3000 | Dashboards + log viewer |
+| Grafana | 3002 | Dashboards + log viewer |
+| Vault | 8200 | Dev-mode Vault, only with `--profile vault` (in-memory, local use only) |
 
-## Stack
+### Observability
 
-- **Go 1.26** with clean architecture
-- **go-ethereum** for EVM chains (WS subscription + polling fallback)
-- **gagliardetto/solana-go** for SVM (RPC polling)
-- **Redis** for persistence (last block, pending events, watched addresses)
-- **Air** for dev hot reload
-- **Grafana + Loki** for observability
-- **Sentry** for error tracking
-- **HTMX** for the status dashboard
+Logs are structured (`INDEXER_LOG_JSON=true` for JSON) and can be pushed straight
+to Loki (`LOKI_ENABLED`, no Promtail needed). With Grafana enabled and an API key
+set, a per-chain dashboard is generated on startup. Sentry is optional
+(`SENTRY_ENABLED`, `SENTRY_DSN`).
+
+## Project layout
+
+```
+nora
+├── cmd/nora/                  # CLI: indexer, watch, wallet, ledger, api
+├── internal/
+│   ├── application/           # Chain indexer orchestration, EVM + SVM confirmation trackers
+│   ├── consts/                # Network types, reserved chain-id range, intervals
+│   ├── domain/                # Transfer events, addresses, tokens, Stellar strkeys
+│   ├── ports/                 # Interfaces: listener, publisher, stores
+│   └── infrastructure/
+│       ├── blockchain/        # EVM, Solana and Stellar listeners
+│       ├── config/            # YAML config, chain registry validation
+│       ├── http/              # Health server + HTMX dashboard
+│       ├── persistence/       # Redis block store, address registry, chain-id migration
+│       ├── pubsub/            # In-process event channel
+│       └── wallet/            # HD derivation, signing, master wallet loading
+├── pkg/                       # Reusable, no imports from internal/
+│   ├── blnk/                  # Blnk ledger client
+│   ├── vault/                 # HashiCorp Vault client + reference resolver
+│   │   ├── infisical/         #   Infisical client + env loader (same Reader interface)
+│   │   └── vaulttest/         #   in-memory fake, for tests only
+│   ├── tokens/                # Chain/token config loader
+│   ├── grafana/               # Per-chain dashboard generator
+│   ├── logger/                # slog with colours + JSON mode
+│   ├── loki/                  # Direct log push to Loki
+│   └── sentry/                # Error tracking
+├── config/                    # Chain and environment configs
+├── docker/                    # Dockerfiles (prod, dev, grafana)
+└── scripts/                   # start/stop/logs, smoke-solana.sh, vault-seed.sh
+```
 
 ## Development
 
+Go 1.26. Main libraries: go-ethereum (EVM), gagliardetto/solana-go (Solana),
+go-redis, cobra, the HashiCorp Vault API client, Air (dev hot reload).
+
 ```bash
-# Build
-go build -o nora ./cmd/nora
-
-# Test
-go test ./...
-
-# Lint
-golangci-lint run ./...
+go build -o nora ./cmd/nora      # build
+go test ./...                    # test (add -race)
+go vet ./...
+golangci-lint run ./...          # lint (if installed)
 ```
+
+The test suite needs no external services: Redis is simulated with miniredis, and
+chain nodes, Blnk, Vault and Infisical are replaced by in-process HTTP/WebSocket
+fakes. The end-to-end tests in `cmd/nora` run the real command tree against them.
+
+Conventions used throughout: errors and logs never contain secret values, secrets
+and amounts are handled as typed values (`*big.Int` for money), and anything that
+can be retried safely is, while anything that might have been applied (ledger
+writes) is not.
