@@ -9,10 +9,13 @@
       <stop offset="0" stop-color="#101827"/>
       <stop offset="1" stop-color="#070b13"/>
     </linearGradient>
-    <!-- mid-tones so the wordmark reads on both light and dark pages -->
-    <linearGradient id="word" x1="168" y1="0" x2="412" y2="0" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#059669"/>
-      <stop offset="1" stop-color="#2563eb"/>
+    <!-- Wordmark gradient. userSpaceOnUse coordinates are in the space of the element
+         that uses it, i.e. INSIDE the translated <g> below, so they run 0..252 across the
+         word (not 172..424). Mid-tones that read on both light and dark pages. -->
+    <linearGradient id="word" x1="0" y1="0" x2="252" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#10b981"/>
+      <stop offset="0.5" stop-color="#06b6d4"/>
+      <stop offset="1" stop-color="#3b82f6"/>
     </linearGradient>
   </defs>
 

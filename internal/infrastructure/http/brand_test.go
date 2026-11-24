@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -120,5 +121,31 @@ func TestLogoIsReferencedByTheREADME(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join("..", "..", "..", m[1])); err != nil {
 		t.Errorf("README points at %s which does not exist: %v", m[1], err)
+	}
+}
+
+// The wordmark gradient is used inside a translated <g>, and userSpaceOnUse
+// coordinates are interpreted in that local space. It once spanned the
+// untranslated range, so the last letters never reached the end colour (the blue
+// never showed). It must reach the last letter's right edge, local x = 246+.
+func TestWordmarkGradientCoversTheWholeWord(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "assets", "logo.svg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grad := regexp.MustCompile(`(?s)<linearGradient id="word"([^>]*)>`).FindStringSubmatch(string(raw))
+	if grad == nil {
+		t.Fatal("no wordmark gradient")
+	}
+	attr := func(name string) float64 {
+		m := regexp.MustCompile(name + `="([0-9.]+)"`).FindStringSubmatch(grad[1])
+		if m == nil {
+			t.Fatalf("gradient has no %s", name)
+		}
+		v, _ := strconv.ParseFloat(m[1], 64)
+		return v
+	}
+	if x1, x2 := attr("x1"), attr("x2"); x1 > 10 || x2 < 246 || x2 > 300 {
+		t.Errorf("gradient runs %v..%v; it must span the word's local x-range (0..~252) so the end colour is reached", x1, x2)
 	}
 }
