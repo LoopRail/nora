@@ -206,6 +206,61 @@ therefore gives different addresses there. This is pinned by
 `TestHDDerivation_PinnedCurrentAddresses`; do not change the path without a
 migration, or already-issued deposit addresses stop being derivable.
 
+## Ledger (Blnk)
+
+Nora uses [Blnk](https://blnkfinance.com) as its internal ledger. `pkg/blnk` is
+a small Go client (it imports nothing from nora, so other repos can use it) and
+the connection is configured in the `ledger:` section:
+
+```yaml
+ledger:
+  enabled: true
+  host: http://localhost:5001
+  api_key: vault:nora/ledger#api_key   # or a plain value / env var; empty if Blnk is not in secure mode
+  timeout_seconds: 30
+  customer_ledger_id: ldg_...          # the ledger customer wallet balances live in
+```
+
+```bash
+go run ./cmd/nora ledger check    # health -> API key accepted -> customer ledger exists
+```
+
+Using it from Go:
+
+```go
+client, err := cfg.OpenLedger()            // or blnk.New(blnk.Config{Host: ..., APIKey: ...})
+
+usdc, _ := blnk.PrecisionForDecimals(6)    // 1_000_000
+tx, err := client.Transactions.Record(ctx, blnk.RecordTransactionRequest{
+    PreciseAmount: big.NewInt(2_500_000),  // 2.5 USDC in on-chain base units
+    Precision:     usdc,
+    Reference:     "deposit:base:0xabc...:0", // unique = the idempotency key
+    Currency:      "USDC",
+    Description:   "deposit",
+    Source:        "@onchain",
+    Destination:   userBalanceID,
+})
+if blnk.IsDuplicateReference(err) { /* already recorded: safe to treat as success */ }
+```
+
+Design notes:
+
+- **Amounts are integers.** Use `precise_amount` (`*big.Int`, minor units) with
+  `precision`; floating point is not exposed for amounts. With on-chain base
+  units as `precise_amount`, ledger amounts equal chain amounts exactly.
+- **Writes are never retried automatically** (a timed-out POST may have been
+  applied). Reads are retried on network errors, 429 and 502-504. Use a unique
+  `reference` per transaction, `Transactions.GetByReference` to find out what
+  happened, and `blnk.IsDuplicateReference` to treat a re-send as success.
+- Errors are `*blnk.Error` (status, code, message); use `IsNotFound`,
+  `IsConflict`, `IsInsufficientFunds`, `IsUnauthorized`, ... They work against
+  both the older `{"error": "..."}` bodies and the newer `error_detail.code`.
+- Covered: ledgers, balances (incl. by `@indicator`), identities (incl.
+  tokenize), transactions (record, bulk, get, by reference, list, refund,
+  inflight commit/void), balance monitors (create/get), metadata and health.
+  Not yet: search, snapshots, reconciliation, hooks and API-key management
+  (their endpoints differ between Blnk versions; add them against your version).
+
 ## Dashboard
 
 Visit `localhost:9090` for the HTMX status dashboard showing:
