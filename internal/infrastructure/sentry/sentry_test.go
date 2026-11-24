@@ -5,12 +5,10 @@ import (
 	"testing"
 
 	sentrysdk "github.com/getsentry/sentry-go"
-
-	"github.com/LoopRail/nora/internal/infrastructure/config"
 )
 
 func TestInit_DisabledOrMissingDSNIsNoop(t *testing.T) {
-	for _, cfg := range []config.SentryConfig{
+	for _, cfg := range []Options{
 		{},
 		{Enabled: true}, // no DSN
 		{Enabled: false, DSN: "https://k@example.invalid/1"},

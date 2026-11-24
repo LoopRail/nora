@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/LoopRail/nora/internal/domain"
-	"github.com/LoopRail/nora/internal/infrastructure/config"
 )
 
 const stellarIssuer = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
@@ -149,12 +148,12 @@ func newStellarFixture(t *testing.T) *stellarFixture {
 	h := newMockHorizon(t)
 	pub, store := &fakePub{}, &fakeStore{}
 	deposit := acct(1)
-	chain := config.ChainConfig{
+	chain := domain.Chain{
 		ChainID: 800000100, Name: "stellar-test", NetworkType: domain.Stellar,
-		RPC:    config.RPC{HTTP: h.srv.URL},
+		RPC:    domain.RPC{HTTP: h.srv.URL},
 		Tokens: []domain.Token{{Symbol: "USDC", Address: stellarIssuer, Decimals: 7}},
 	}
-	l := NewStellarListener(chain, &fakeRegistry{list: []string{deposit}}, pub, store, nil, false)
+	l := NewStellarListener(chain, &fakeRegistry{list: []string{deposit}}, pub, store, nil)
 	l.setCursor(ledgerEnd(900)) // initialised: history before ledger 901 is ignored
 	return &stellarFixture{l: l, h: h, pub: pub, store: store, deposit: deposit, user: acct(2)}
 }
@@ -326,7 +325,7 @@ func TestStellarPoll_AdvancesCursorAndDoesNotRepeat(t *testing.T) {
 
 func TestStellarPoll_FreshListenerStartsAtHeadWithoutBackfill(t *testing.T) {
 	f := newStellarFixture(t)
-	f.l = NewStellarListener(f.l.chain, f.l.watched, f.pub, f.store, nil, false) // cursor 0
+	f.l = NewStellarListener(f.l.chain, f.l.watched, f.pub, f.store, nil)        // cursor 0
 	f.h.add(f.deposit, payment(toid(500, 1, 1), f.user, f.deposit, "1.0000000")) // history
 
 	f.poll(t)
@@ -421,7 +420,7 @@ func TestStellarStart_LoadsCursorPollsImmediatelyAndFlushesOnShutdown(t *testing
 	defer func() { stellarPollInterval = old }()
 
 	f := newStellarFixture(t)
-	f.l = NewStellarListener(f.l.chain, f.l.watched, f.pub, f.store, nil, false)
+	f.l = NewStellarListener(f.l.chain, f.l.watched, f.pub, f.store, nil)
 	f.store.loaded = ledgerEnd(900)
 	f.h.add(f.deposit, payment(toid(950, 1, 1), f.user, f.deposit, "3.0000000", withMemo("text", "u1")))
 

@@ -1,4 +1,4 @@
-package application
+package blockchain
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 	"github.com/gagliardetto/solana-go/rpc"
 
 	"github.com/LoopRail/nora/internal/domain"
-	"github.com/LoopRail/nora/internal/infrastructure/config"
 	"github.com/LoopRail/nora/internal/ports"
 	"github.com/LoopRail/nora/pkg/logger"
 )
@@ -26,13 +25,13 @@ const (
 // SVMConfirmationTracker promotes pending Solana events to Confirmed once
 // their transaction is finalized, and discards ones that failed or vanished.
 type SVMConfirmationTracker struct {
-	chain config.ChainConfig
+	chain domain.Chain
 	store ports.BlockStore
 	pub   ports.Publisher
 	now   func() time.Time
 }
 
-func NewSVMConfirmationTracker(chain config.ChainConfig, store ports.BlockStore, pub ports.Publisher) *SVMConfirmationTracker {
+func NewSVMConfirmationTracker(chain domain.Chain, store ports.BlockStore, pub ports.Publisher) *SVMConfirmationTracker {
 	return &SVMConfirmationTracker{chain: chain, store: store, pub: pub, now: time.Now}
 }
 

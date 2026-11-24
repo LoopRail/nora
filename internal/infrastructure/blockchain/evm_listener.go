@@ -16,7 +16,6 @@ import (
 
 	"github.com/LoopRail/nora/internal/consts"
 	"github.com/LoopRail/nora/internal/domain"
-	"github.com/LoopRail/nora/internal/infrastructure/config"
 	"github.com/LoopRail/nora/internal/ports"
 	"github.com/LoopRail/nora/pkg/logger"
 )
@@ -33,7 +32,7 @@ var (
 )
 
 type EVMListener struct {
-	chain   config.ChainConfig
+	chain   domain.Chain
 	watched ports.AddressRegistry
 	pub     ports.Publisher
 	store   ports.BlockStore
@@ -44,7 +43,7 @@ type EVMListener struct {
 	dirty     bool
 }
 
-func NewEVMListener(chain config.ChainConfig, watched ports.AddressRegistry, pub ports.Publisher, store ports.BlockStore, status ports.StatusUpdater, _ bool) *EVMListener {
+func NewEVMListener(chain domain.Chain, watched ports.AddressRegistry, pub ports.Publisher, store ports.BlockStore, status ports.StatusUpdater) *EVMListener {
 	return &EVMListener{
 		chain:   chain,
 		watched: watched,
@@ -123,7 +122,7 @@ func (e *EVMListener) startWSWithReconnect(ctx context.Context) error {
 			return ctx.Err()
 		}
 
-		logger.Info("evm: connecting ws", "event", "ws_connecting", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "rpc", config.RedactURL(wsRPC))
+		logger.Info("evm: connecting ws", "event", "ws_connecting", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "rpc", domain.RedactURL(wsRPC))
 
 		started := time.Now()
 		err := e.runWS(ctx, httpClient, wsRPC)

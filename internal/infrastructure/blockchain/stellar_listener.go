@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/LoopRail/nora/internal/domain"
-	"github.com/LoopRail/nora/internal/infrastructure/config"
 	"github.com/LoopRail/nora/internal/ports"
 	"github.com/LoopRail/nora/pkg/logger"
 )
@@ -45,7 +44,7 @@ const (
 )
 
 type StellarListener struct {
-	chain   config.ChainConfig
+	chain   domain.Chain
 	watched ports.AddressRegistry
 	pub     ports.Publisher
 	store   ports.BlockStore
@@ -58,7 +57,7 @@ type StellarListener struct {
 	seen   map[uint64]struct{}
 }
 
-func NewStellarListener(chain config.ChainConfig, watched ports.AddressRegistry, pub ports.Publisher, store ports.BlockStore, status ports.StatusUpdater, _ bool) *StellarListener {
+func NewStellarListener(chain domain.Chain, watched ports.AddressRegistry, pub ports.Publisher, store ports.BlockStore, status ports.StatusUpdater) *StellarListener {
 	return &StellarListener{
 		chain:   chain,
 		watched: watched,

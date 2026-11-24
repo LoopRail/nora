@@ -2,46 +2,61 @@ package application
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/LoopRail/nora/internal/domain"
-	"github.com/LoopRail/nora/internal/infrastructure/blockchain"
-	"github.com/LoopRail/nora/internal/infrastructure/config"
 )
 
-func TestNewChainIndexer_PicksListenerByNetworkType(t *testing.T) {
-	st, pub := newMemStore(), &recPub{}
+type fakeListener struct {
+	started chan context.Context
+	err     error
+}
 
-	evm, err := NewChainIndexer(context.Background(), "base", config.ChainConfig{NetworkType: domain.EVM}, nil, pub, st, nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := evm.listener.(*blockchain.EVMListener); !ok {
-		t.Errorf("EVM chain got %T", evm.listener)
+func (f *fakeListener) Start(ctx context.Context) error {
+	f.started <- ctx
+	<-ctx.Done()
+	return f.err
+}
+
+func TestChainIndexer_RunsTheListenerWithItsContext(t *testing.T) {
+	l := &fakeListener{started: make(chan context.Context, 1)}
+	ctx, cancel := context.WithCancel(context.Background())
+	ci := NewChainIndexer(ctx, "base", domain.Chain{ChainID: 8453, NetworkType: domain.EVM}, l)
+
+	done := make(chan struct{})
+	go func() { ci.Start(); close(done) }()
+
+	select {
+	case got := <-l.started:
+		if got != ctx {
+			t.Error("the listener must run with the indexer's context so it stops on shutdown")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("listener never started")
 	}
 
-	svm, err := NewChainIndexer(context.Background(), "sol", config.ChainConfig{NetworkType: domain.SVM}, nil, pub, st, nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := svm.listener.(*blockchain.SVMListener); !ok {
-		t.Errorf("SVM chain got %T", svm.listener)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Start did not return after the context was cancelled")
 	}
 }
 
-func TestNewChainIndexer_StellarGetsItsOwnListener(t *testing.T) {
-	ci, err := NewChainIndexer(context.Background(), "stellar", config.ChainConfig{NetworkType: domain.Stellar}, nil, &recPub{}, newMemStore(), nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := ci.listener.(*blockchain.StellarListener); !ok {
-		t.Errorf("Stellar chain got %T", ci.listener)
-	}
-}
+func TestChainIndexer_ListenerErrorIsContainedNotPropagated(t *testing.T) {
+	l := &fakeListener{started: make(chan context.Context, 1), err: errors.New("rpc down")}
+	ctx, cancel := context.WithCancel(context.Background())
+	ci := NewChainIndexer(ctx, "sol", domain.Chain{NetworkType: domain.SVM}, l)
 
-func TestNewChainIndexer_RejectsUnknownNetwork(t *testing.T) {
-	_, err := NewChainIndexer(context.Background(), "x", config.ChainConfig{NetworkType: "bitcoin"}, nil, &recPub{}, newMemStore(), nil, false)
-	if err == nil {
-		t.Fatal("expected error for unsupported network type")
+	done := make(chan struct{})
+	go func() { ci.Start(); close(done) }() // must not panic or block on the error
+	<-l.started
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Start blocked after the listener failed")
 	}
 }

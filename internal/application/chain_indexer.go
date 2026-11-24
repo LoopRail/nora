@@ -1,60 +1,31 @@
+// Package application holds the use cases. It depends only on the domain and on
+// ports (interfaces); concrete adapters (chain RPC clients, Redis, ...) are
+// chosen by the composition root and handed in.
 package application
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/LoopRail/nora/internal/domain"
-	"github.com/LoopRail/nora/internal/infrastructure/blockchain"
-	"github.com/LoopRail/nora/internal/infrastructure/config"
 	"github.com/LoopRail/nora/internal/ports"
 	"github.com/LoopRail/nora/pkg/logger"
 )
 
-// ChainIndexer orchestrates a chain-specific listener for token transfers.
-// It delegates to EVMListener or SVMListener depending on the chain type.
+// ChainIndexer runs one chain's listener until its context ends.
 type ChainIndexer struct {
-	ctx     context.Context
-	name    string
-	chain   config.ChainConfig
-	watched ports.AddressRegistry
-	pub     ports.Publisher
-
+	ctx      context.Context
+	name     string
+	chain    domain.Chain
 	listener ports.ChainListener
 }
 
-func NewChainIndexer(
-	ctx context.Context,
-	name string,
-	chain config.ChainConfig,
-	watched ports.AddressRegistry,
-	pub ports.Publisher,
-	store ports.BlockStore,
-	status ports.StatusUpdater,
-	reset bool,
-) (*ChainIndexer, error) {
-	ci := &ChainIndexer{
-		ctx:     ctx,
-		name:    name,
-		chain:   chain,
-		watched: watched,
-		pub:     pub,
-	}
-
-	switch chain.NetworkType {
-	case domain.EVM:
-		ci.listener = blockchain.NewEVMListener(chain, watched, pub, store, status, reset)
-	case domain.SVM:
-		ci.listener = blockchain.NewSVMListener(chain, watched, pub, store, status, reset)
-	case domain.Stellar:
-		ci.listener = blockchain.NewStellarListener(chain, watched, pub, store, status, reset)
-	default:
-		return nil, fmt.Errorf("unsupported network type: %s", chain.NetworkType)
-	}
-
-	return ci, nil
+// NewChainIndexer wires a chain to the listener that will index it.
+func NewChainIndexer(ctx context.Context, name string, chain domain.Chain, listener ports.ChainListener) *ChainIndexer {
+	return &ChainIndexer{ctx: ctx, name: name, chain: chain, listener: listener}
 }
 
+// Start blocks until the listener returns. A listener error is logged rather
+// than propagated: one chain failing must not stop the others.
 func (ci *ChainIndexer) Start() {
 	logger.Info("indexer starting", "name", ci.name, "network", ci.chain.NetworkType, "chain_id", ci.chain.ChainID)
 

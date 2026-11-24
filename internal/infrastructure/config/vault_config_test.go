@@ -119,30 +119,3 @@ func TestOpenVault_RequiresEnabled(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
-
-func TestRedactURL(t *testing.T) {
-	tests := []struct{ in, want string }{
-		{"https://eth-mainnet.g.alchemy.com/v2/SECRETKEY", "https://eth-mainnet.g.alchemy.com"},
-		{"https://devnet.helius-rpc.com/?api-key=SECRETKEY", "https://devnet.helius-rpc.com"},
-		{"wss://user:pass@node.example:8546/ws", "wss://node.example:8546"},
-		{"not a url", "<redacted>"},
-		{"", "<redacted>"},
-	}
-	for _, tt := range tests {
-		got := RedactURL(tt.in)
-		if got != tt.want || strings.Contains(got, "SECRETKEY") || strings.Contains(got, "pass") {
-			t.Errorf("RedactURL(%q) = %q, want %q", tt.in, got, tt.want)
-		}
-	}
-}
-
-func TestRPCValidateErrorsDoNotEchoCredentials(t *testing.T) {
-	err := RPC{HTTP: "ftp://node.example/v2/SECRETKEY"}.Validate()
-	if err == nil || strings.Contains(err.Error(), "SECRETKEY") {
-		t.Errorf("err = %v", err)
-	}
-	err = RPC{HTTP: "https://ok.example", WSS: "http://node.example/ws/SECRETKEY"}.Validate()
-	if err == nil || strings.Contains(err.Error(), "SECRETKEY") {
-		t.Errorf("err = %v", err)
-	}
-}

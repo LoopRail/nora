@@ -3,14 +3,22 @@ package sentry
 import (
 	"fmt"
 
-	"github.com/LoopRail/nora/internal/infrastructure/config"
 	"github.com/LoopRail/nora/pkg/logger"
 	sentrysdk "github.com/getsentry/sentry-go"
 )
 
-// Init initializes Sentry if enabled in config.
+// Options configures Sentry. It is its own type so this package does not
+// depend on how nora loads its configuration.
+type Options struct {
+	Enabled          bool
+	DSN              string
+	Environment      string
+	TracesSampleRate float64
+}
+
+// Init initializes Sentry if enabled.
 // Returns a flush function that should be called on shutdown.
-func Init(cfg config.SentryConfig) func() {
+func Init(cfg Options) func() {
 	if !cfg.Enabled || cfg.DSN == "" {
 		return func() {}
 	}

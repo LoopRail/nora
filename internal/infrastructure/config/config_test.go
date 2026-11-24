@@ -7,52 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"github.com/LoopRail/nora/internal/domain"
 )
-
-func TestRPCValidate(t *testing.T) {
-	tests := []struct {
-		name    string
-		rpc     RPC
-		wantErr bool
-	}{
-		{"http only", RPC{HTTP: "https://x.example"}, false},
-		{"http+wss", RPC{HTTP: "http://x", WSS: "wss://x"}, false},
-		{"plain ws allowed", RPC{HTTP: "http://x", WSS: "ws://x"}, false},
-		{"missing http", RPC{WSS: "wss://x"}, true},
-		{"http without scheme", RPC{HTTP: "x.example"}, true},
-		{"ws scheme on http", RPC{HTTP: "wss://x"}, true},
-		{"wss without scheme", RPC{HTTP: "http://x", WSS: "x.example"}, true},
-	}
-	for _, tt := range tests {
-		if err := tt.rpc.Validate(); (err != nil) != tt.wantErr {
-			t.Errorf("%s: err = %v, wantErr %v", tt.name, err, tt.wantErr)
-		}
-	}
-}
-
-func TestTokensConfig_Lookups(t *testing.T) {
-	cfg := TokensConfig{Chains: map[string]ChainConfig{
-		"base": {ChainID: 8453, Tokens: []domain.Token{{Symbol: "USDC", Address: "0xabc"}}},
-	}}
-
-	chain, name, ok := cfg.ChainByID(8453)
-	if !ok || name != "base" || chain.ChainID != 8453 {
-		t.Errorf("ChainByID = %+v, %q, %v", chain, name, ok)
-	}
-	if _, _, ok := cfg.ChainByID(1); ok {
-		t.Error("unexpected chain 1")
-	}
-
-	c := cfg.Chains["base"]
-	if tok, ok := c.TokenBySymbol("USDC"); !ok || tok.Address != "0xabc" {
-		t.Errorf("TokenBySymbol = %+v, %v", tok, ok)
-	}
-	if _, ok := c.TokenBySymbol("DAI"); ok {
-		t.Error("unexpected DAI")
-	}
-}
 
 func TestRedisAddrs(t *testing.T) {
 	rc := RedisConfig{Host: "redis", Port: 6379}
@@ -137,7 +92,7 @@ func TestLoadConfig_ShippedConfigsLoad(t *testing.T) {
 		if cfg.Indexer.HealthAddr == "" {
 			t.Errorf("%s: health_addr empty", name)
 		}
-		for cname, ch := range cfg.Chain.Chains {
+		for cname, ch := range cfg.Chains() {
 			if err := ch.RPC.Validate(); err != nil {
 				t.Errorf("%s/%s: %v", name, cname, err)
 			}

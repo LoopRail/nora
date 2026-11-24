@@ -30,12 +30,12 @@ const (
 // system emitter at 18 decimals while the ERC-20 interface uses 6). EventAddress
 // and EventDecimals describe that; both default to Address and Decimals.
 type Token struct {
-	Symbol        string     `yaml:"symbol"`
-	Address       string     `yaml:"address"`
-	Decimals      int        `yaml:"decimals"`
-	Permit        PermitType `yaml:"permit,omitempty"`
-	EventAddress  string     `yaml:"event_address,omitempty"`
-	EventDecimals int        `yaml:"event_decimals,omitempty"`
+	Symbol        string
+	Address       string
+	Decimals      int
+	Permit        PermitType
+	EventAddress  string
+	EventDecimals int
 }
 
 // EmitterAddress returns the contract whose logs carry this token's transfers.

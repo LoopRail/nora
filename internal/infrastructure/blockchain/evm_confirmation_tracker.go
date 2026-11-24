@@ -1,4 +1,4 @@
-package application
+package blockchain
 
 import (
 	"context"
@@ -9,24 +9,23 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient"
 
 	"github.com/LoopRail/nora/internal/domain"
-	"github.com/LoopRail/nora/internal/infrastructure/config"
 	"github.com/LoopRail/nora/internal/ports"
 	"github.com/LoopRail/nora/pkg/logger"
 )
 
 const confirmationInterval = 10 * time.Second
 
-// ConfirmationTracker watches pending events and promotes them to Confirmed
+// EVMConfirmationTracker watches pending events and promotes them to Confirmed
 // once they reach the required number of confirmations.
 // It also detects re-orgs by comparing the stored block hash with the canonical chain.
-type ConfirmationTracker struct {
-	chain config.ChainConfig
+type EVMConfirmationTracker struct {
+	chain domain.Chain
 	store ports.BlockStore
 	pub   ports.Publisher
 }
 
-func NewConfirmationTracker(chain config.ChainConfig, store ports.BlockStore, pub ports.Publisher) *ConfirmationTracker {
-	return &ConfirmationTracker{
+func NewEVMConfirmationTracker(chain domain.Chain, store ports.BlockStore, pub ports.Publisher) *EVMConfirmationTracker {
+	return &EVMConfirmationTracker{
 		chain: chain,
 		store: store,
 		pub:   pub,
@@ -34,7 +33,7 @@ func NewConfirmationTracker(chain config.ChainConfig, store ports.BlockStore, pu
 }
 
 // Start blocks until ctx is cancelled.
-func (ct *ConfirmationTracker) Start(ctx context.Context) error {
+func (ct *EVMConfirmationTracker) Start(ctx context.Context) error {
 	client, err := ethclient.DialContext(ctx, ct.chain.RPC.HTTP)
 	if err != nil {
 		return fmt.Errorf("confirmation tracker dial: %w", err)
@@ -59,7 +58,7 @@ func (ct *ConfirmationTracker) Start(ctx context.Context) error {
 	}
 }
 
-func (ct *ConfirmationTracker) check(ctx context.Context, client *ethclient.Client) error {
+func (ct *EVMConfirmationTracker) check(ctx context.Context, client *ethclient.Client) error {
 	pending, err := ct.store.LoadPending(ctx, ct.chain.ChainID)
 	if err != nil {
 		return fmt.Errorf("load pending: %w", err)

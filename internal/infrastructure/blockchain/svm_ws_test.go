@@ -248,7 +248,7 @@ func TestSVMStart_ReconnectsAndResubscribesAfterDrop(t *testing.T) {
 func TestSVMStart_LoadsPersistedSlotAndFlushesOnShutdown(t *testing.T) {
 	fastSVMTimers(t)
 	f := newSVMFixture(t)
-	f.l = NewSVMListener(f.l.chain, &fakeRegistry{list: []string{f.owner.String()}}, f.pub, f.store, nil, false)
+	f.l = NewSVMListener(f.l.chain, &fakeRegistry{list: []string{f.owner.String()}}, f.pub, f.store, nil)
 	f.store.loaded = 940
 	f.serveSignatures()
 	ws := svmWS(t)

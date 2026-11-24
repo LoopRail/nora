@@ -9,7 +9,6 @@ import (
 	"github.com/gagliardetto/solana-go/rpc"
 
 	"github.com/LoopRail/nora/internal/domain"
-	"github.com/LoopRail/nora/internal/infrastructure/config"
 )
 
 func TestParseTokenAmount_TokenAmountString(t *testing.T) {
@@ -212,7 +211,7 @@ func TestParseTransfers_IgnoresOtherMintAndUnwatched(t *testing.T) {
 }
 
 func newTestSVM() *SVMListener {
-	return NewSVMListener(config.ChainConfig{ChainID: 2, Name: "sol"}, &fakeRegistry{}, &fakePub{}, &fakeStore{}, nil, false)
+	return NewSVMListener(domain.Chain{ChainID: 2, Name: "sol"}, &fakeRegistry{}, &fakePub{}, &fakeStore{}, nil)
 }
 
 func TestSVMSeenSigs_Bounded(t *testing.T) {

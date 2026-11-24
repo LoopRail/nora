@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/LoopRail/nora/internal/infrastructure/config"
+	"github.com/LoopRail/nora/internal/domain"
 	"github.com/LoopRail/nora/pkg/logger"
 )
 
@@ -19,15 +19,22 @@ type Client struct {
 	http   *http.Client
 }
 
-func NewClient(cfg config.GrafanaConfig) *Client {
+// Options says where the Grafana API is and how to authenticate. Both fields
+// empty (or the API key empty) makes PushDashboard a no-op.
+type Options struct {
+	URL    string
+	APIKey string
+}
+
+func NewClient(opts Options) *Client {
 	return &Client{
-		url:    strings.TrimRight(cfg.URL, "/"),
-		apiKey: cfg.APIKey,
+		url:    strings.TrimRight(opts.URL, "/"),
+		apiKey: opts.APIKey,
 		http:   &http.Client{},
 	}
 }
 
-func (c *Client) PushDashboard(chains map[string]config.ChainConfig) error {
+func (c *Client) PushDashboard(chains map[string]domain.Chain) error {
 	if c.url == "" || c.apiKey == "" {
 		return nil
 	}
@@ -61,7 +68,7 @@ func (c *Client) PushDashboard(chains map[string]config.ChainConfig) error {
 	return nil
 }
 
-func buildDashboard(chains map[string]config.ChainConfig) map[string]any {
+func buildDashboard(chains map[string]domain.Chain) map[string]any {
 	type chainInfo struct {
 		Name string
 		Type string

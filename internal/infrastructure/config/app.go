@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LoopRail/nora/internal/domain"
 	"github.com/LoopRail/nora/pkg/blnk"
 	"github.com/LoopRail/nora/pkg/vault"
 	"github.com/emperorsixpacks/yamlx"
@@ -228,7 +229,7 @@ func LoadConfig(path string) (AppConfig, error) {
 		}
 	}
 
-	if err := ValidateChains(config.Chain.Chains); err != nil {
+	if err := domain.ValidateChains(config.Chain.Domain()); err != nil {
 		return AppConfig{}, fmt.Errorf("invalid chain registry:\n%w", err)
 	}
 
@@ -249,6 +250,9 @@ func (c *AppConfig) checkLedgerSecret() error {
 	}
 	return nil
 }
+
+// Chains returns the configured chains as domain types, keyed by name.
+func (c *AppConfig) Chains() map[string]domain.Chain { return c.Chain.Domain() }
 
 // OpenLedger builds the Blnk client. It fails if the ledger is disabled so
 // callers that need it can't silently run without one.

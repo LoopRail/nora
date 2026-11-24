@@ -1,4 +1,4 @@
-package tokens_test
+package config
 
 import (
 	"os"
@@ -6,12 +6,11 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/LoopRail/nora/internal/infrastructure/config"
-	"github.com/LoopRail/nora/pkg/tokens"
+	"github.com/LoopRail/nora/internal/domain"
 )
 
 // helper — writes content to a temp file, returns path
-func writeTempConfig(t *testing.T, content string) string {
+func writeTempChainFile(t *testing.T, content string) string {
 	t.Helper()
 	f, err := os.CreateTemp(t.TempDir(), "config-*.yaml")
 	if err != nil {
@@ -24,8 +23,8 @@ func writeTempConfig(t *testing.T, content string) string {
 	return f.Name()
 }
 
-func TestLoad_ValidConfig(t *testing.T) {
-	path := writeTempConfig(t, `
+func TestLoadChains_ValidConfig(t *testing.T) {
+	path := writeTempChainFile(t, `
 base:
   chain_id: 8453
   network_type: evm
@@ -39,7 +38,7 @@ base:
       permit: eip2612
 `)
 
-	cfg, err := tokens.Load(path)
+	cfg, err := LoadChains(path)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -65,28 +64,28 @@ base:
 	if tok.Decimals != 6 {
 		t.Errorf("decimals: got %d, want 6", tok.Decimals)
 	}
-	if tok.Permit != config.PermitEIP2612 {
-		t.Errorf("permit: got %q, want %q", tok.Permit, config.PermitEIP2612)
+	if tok.Permit != "eip2612" {
+		t.Errorf("permit: got %q, want %q", tok.Permit, "eip2612")
 	}
 }
 
-func TestLoad_FileNotFound(t *testing.T) {
-	_, err := tokens.Load("/nonexistent/config.yaml")
+func TestLoadChains_FileNotFound(t *testing.T) {
+	_, err := LoadChains("/nonexistent/config.yaml")
 	if err == nil {
 		t.Fatal("expected error for missing file, got nil")
 	}
 }
 
-func TestLoad_InvalidYAML(t *testing.T) {
-	path := writeTempConfig(t, `{ not: [valid yaml`)
-	_, err := tokens.Load(path)
+func TestLoadChains_InvalidYAML(t *testing.T) {
+	path := writeTempChainFile(t, `{ not: [valid yaml`)
+	_, err := LoadChains(path)
 	if err == nil {
 		t.Fatal("expected error for malformed YAML, got nil")
 	}
 }
 
-func TestLoad_MultipleChains(t *testing.T) {
-	path := writeTempConfig(t, `
+func TestLoadChains_MultipleChains(t *testing.T) {
+	path := writeTempChainFile(t, `
 base:
   chain_id: 8453
   network_type: evm
@@ -103,7 +102,7 @@ arbitrum:
   tokens: []
 `)
 
-	cfg, err := tokens.Load(path)
+	cfg, err := LoadChains(path)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -115,8 +114,8 @@ arbitrum:
 	}
 }
 
-func TestLoad_TokenBySymbol(t *testing.T) {
-	path := writeTempConfig(t, `
+func TestLoadChains_TokenBySymbol(t *testing.T) {
+	path := writeTempChainFile(t, `
 base:
   chain_id: 8453
   network_type: evm
@@ -129,12 +128,12 @@ base:
       decimals: 6
 `)
 
-	cfg, err := tokens.Load(path)
+	cfg, err := LoadChains(path)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	chain := cfg.Chains["base"]
+	chain := cfg.Domain()["base"]
 
 	tok, ok := chain.TokenBySymbol("USDC")
 	if !ok {
@@ -158,7 +157,7 @@ func TestShippedChainConfigs(t *testing.T) {
 		"testnet.yaml": {"solana_devnet", "celo_sepolia", "arc_testnet", "stellar_testnet"},
 	}
 	for f, chains := range want {
-		path := filepath.Join("..", "..", "config", f)
+		path := filepath.Join("..", "..", "..", "config", f)
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -167,12 +166,12 @@ func TestShippedChainConfigs(t *testing.T) {
 			t.Setenv(m[1], "test-key")
 		}
 
-		cfg, err := tokens.Load(path)
+		cfg, err := LoadChains(path)
 		if err != nil {
 			t.Errorf("%s: %v", f, err)
 			continue
 		}
-		if err := config.ValidateChains(cfg.Chains); err != nil {
+		if err := domain.ValidateChains(cfg.Domain()); err != nil {
 			t.Errorf("%s: %v", f, err)
 		}
 		for _, name := range chains {

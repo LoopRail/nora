@@ -1,4 +1,4 @@
-package application
+package blockchain
 
 import (
 	"context"
@@ -11,7 +11,6 @@ import (
 	"github.com/gagliardetto/solana-go/rpc"
 
 	"github.com/LoopRail/nora/internal/domain"
-	"github.com/LoopRail/nora/internal/infrastructure/config"
 )
 
 func sigN(b byte) solana.Signature {
@@ -46,7 +45,7 @@ func TestSVMTracker_ConfirmsFinalizedKeepsOthersDropsFailed(t *testing.T) {
 	st := newMemStore(finalized, processed, failed, unknownFresh, unknownStale)
 	pub := &recPub{}
 
-	ct := NewSVMConfirmationTracker(config.ChainConfig{ChainID: 900}, st, pub)
+	ct := NewSVMConfirmationTracker(domain.Chain{ChainID: 900}, st, pub)
 
 	// The server answers per requested signature, so request order is irrelevant.
 	server := statusEchoServer(t, byTx)
@@ -76,7 +75,7 @@ func TestSVMTracker_PublishFailureKeepsPending(t *testing.T) {
 	server := statusEchoServer(t, map[string]any{
 		ev.TxHash: map[string]any{"slot": 5, "confirmations": nil, "err": nil, "confirmationStatus": "finalized"},
 	})
-	ct := NewSVMConfirmationTracker(config.ChainConfig{ChainID: 900}, st, pub)
+	ct := NewSVMConfirmationTracker(domain.Chain{ChainID: 900}, st, pub)
 	if err := ct.check(context.Background(), rpc.New(server.URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +87,7 @@ func TestSVMTracker_PublishFailureKeepsPending(t *testing.T) {
 func TestSVMTracker_NothingPendingMakesNoRPCCall(t *testing.T) {
 	calls := 0
 	server := statusEchoServerCounting(t, nil, &calls)
-	ct := NewSVMConfirmationTracker(config.ChainConfig{ChainID: 900}, newMemStore(), &recPub{})
+	ct := NewSVMConfirmationTracker(domain.Chain{ChainID: 900}, newMemStore(), &recPub{})
 	if err := ct.check(context.Background(), rpc.New(server.URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +99,7 @@ func TestSVMTracker_NothingPendingMakesNoRPCCall(t *testing.T) {
 func TestSVMTracker_LoadErrorPropagates(t *testing.T) {
 	st := newMemStore()
 	st.loadErr = errors.New("redis down")
-	ct := NewSVMConfirmationTracker(config.ChainConfig{ChainID: 900}, st, &recPub{})
+	ct := NewSVMConfirmationTracker(domain.Chain{ChainID: 900}, st, &recPub{})
 	if err := ct.check(context.Background(), rpc.New("http://127.0.0.1:1")); err == nil {
 		t.Error("expected load error")
 	}
@@ -112,7 +111,7 @@ func TestSVMTracker_InvalidSignatureIsDropped(t *testing.T) {
 	calls := 0
 	server := statusEchoServerCounting(t, nil, &calls)
 
-	ct := NewSVMConfirmationTracker(config.ChainConfig{ChainID: 900}, st, &recPub{})
+	ct := NewSVMConfirmationTracker(domain.Chain{ChainID: 900}, st, &recPub{})
 	if err := ct.check(context.Background(), rpc.New(server.URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +130,7 @@ func TestSVMTracker_BatchesLargeSets(t *testing.T) {
 	calls := 0
 	server := statusEchoServerCounting(t, map[string]any{}, &calls)
 
-	ct := NewSVMConfirmationTracker(config.ChainConfig{ChainID: 900}, newMemStore(evs...), &recPub{})
+	ct := NewSVMConfirmationTracker(domain.Chain{ChainID: 900}, newMemStore(evs...), &recPub{})
 	if err := ct.check(context.Background(), rpc.New(server.URL)); err != nil {
 		t.Fatal(err)
 	}

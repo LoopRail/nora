@@ -11,7 +11,6 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
 	"github.com/LoopRail/nora/internal/domain"
-	"github.com/LoopRail/nora/internal/infrastructure/config"
 )
 
 type fakeRegistry struct {
@@ -110,8 +109,8 @@ func transferLog(token, from, to string) ethtypes.Log {
 
 func newTestEVM(reg *fakeRegistry) (*EVMListener, *fakeStore, *fakePub) {
 	st, pub := &fakeStore{}, &fakePub{}
-	chain := config.ChainConfig{ChainID: 1, Name: "test", Tokens: []domain.Token{{Symbol: "USDC", Address: usdc}}}
-	return NewEVMListener(chain, reg, pub, st, nil, false), st, pub
+	chain := domain.Chain{ChainID: 1, Name: "test", Tokens: []domain.Token{{Symbol: "USDC", Address: usdc}}}
+	return NewEVMListener(chain, reg, pub, st, nil), st, pub
 }
 
 func TestEVMHandleLog_IncomingWatched(t *testing.T) {
@@ -196,10 +195,10 @@ const (
 
 func newTestArc(reg *fakeRegistry) (*EVMListener, *fakeStore, *fakePub) {
 	st, pub := &fakeStore{}, &fakePub{}
-	chain := config.ChainConfig{ChainID: 5042, Name: "arc", Tokens: []domain.Token{{
+	chain := domain.Chain{ChainID: 5042, Name: "arc", Tokens: []domain.Token{{
 		Symbol: "USDC", Address: arcERC20, Decimals: 6, EventAddress: arcEmitter, EventDecimals: 18,
 	}}}
-	return NewEVMListener(chain, reg, pub, st, nil, false), st, pub
+	return NewEVMListener(chain, reg, pub, st, nil), st, pub
 }
 
 func logWithAmount(emitter, from, to string, amount *big.Int) ethtypes.Log {

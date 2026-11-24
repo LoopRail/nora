@@ -8,11 +8,10 @@ import (
 	"testing"
 
 	"github.com/LoopRail/nora/internal/domain"
-	"github.com/LoopRail/nora/internal/infrastructure/config"
 )
 
-func chains() map[string]config.ChainConfig {
-	return map[string]config.ChainConfig{
+func chains() map[string]domain.Chain {
+	return map[string]domain.Chain{
 		"solana": {NetworkType: domain.SVM},
 		"base":   {NetworkType: domain.EVM},
 	}
@@ -43,7 +42,7 @@ func TestPushDashboard_SendsAuthAndBody(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := NewClient(config.GrafanaConfig{URL: srv.URL + "/", APIKey: "secret"})
+	c := NewClient(Options{URL: srv.URL + "/", APIKey: "secret"})
 	if err := c.PushDashboard(chains()); err != nil {
 		t.Fatal(err)
 	}
@@ -53,10 +52,10 @@ func TestPushDashboard_SendsAuthAndBody(t *testing.T) {
 }
 
 func TestPushDashboard_NoopWithoutConfig(t *testing.T) {
-	if err := NewClient(config.GrafanaConfig{}).PushDashboard(chains()); err != nil {
+	if err := NewClient(Options{}).PushDashboard(chains()); err != nil {
 		t.Errorf("unconfigured push should be a no-op, got %v", err)
 	}
-	if err := NewClient(config.GrafanaConfig{URL: "http://x"}).PushDashboard(chains()); err != nil {
+	if err := NewClient(Options{URL: "http://x"}).PushDashboard(chains()); err != nil {
 		t.Errorf("missing api key should be a no-op, got %v", err)
 	}
 }
@@ -68,7 +67,7 @@ func TestPushDashboard_APIErrorSurfaces(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	err := NewClient(config.GrafanaConfig{URL: srv.URL, APIKey: "k"}).PushDashboard(chains())
+	err := NewClient(Options{URL: srv.URL, APIKey: "k"}).PushDashboard(chains())
 	if err == nil || !strings.Contains(err.Error(), "401") || !strings.Contains(err.Error(), "invalid key") {
 		t.Errorf("err = %v", err)
 	}

@@ -12,15 +12,15 @@ import (
 	"github.com/LoopRail/nora/internal/application"
 	"github.com/LoopRail/nora/internal/consts"
 	"github.com/LoopRail/nora/internal/domain"
-	"github.com/LoopRail/nora/internal/infrastructure/config"
+	"github.com/LoopRail/nora/internal/infrastructure/blockchain"
+	"github.com/LoopRail/nora/internal/infrastructure/grafana"
 	httpsrv "github.com/LoopRail/nora/internal/infrastructure/http"
 	"github.com/LoopRail/nora/internal/infrastructure/persistence"
 	"github.com/LoopRail/nora/internal/infrastructure/pubsub"
+	"github.com/LoopRail/nora/internal/infrastructure/sentry"
 	"github.com/LoopRail/nora/internal/ports"
-	"github.com/LoopRail/nora/pkg/grafana"
 	"github.com/LoopRail/nora/pkg/logger"
 	"github.com/LoopRail/nora/pkg/loki"
-	"github.com/LoopRail/nora/pkg/sentry"
 	"github.com/spf13/cobra"
 )
 
@@ -46,7 +46,10 @@ func (a *App) runIndexer(cmd *cobra.Command, _ []string) {
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	flushSentry := sentry.Init(a.Config.Observability.Sentry)
+	sc := a.Config.Observability.Sentry
+	flushSentry := sentry.Init(sentry.Options{
+		Enabled: sc.Enabled, DSN: sc.DSN, Environment: sc.Environment, TracesSampleRate: sc.TracesSampleRate,
+	})
 	defer flushSentry()
 
 	// Connect Loki writer if configured
@@ -72,19 +75,21 @@ func (a *App) runIndexer(cmd *cobra.Command, _ []string) {
 		"redis", a.Config.Storage.Redis.GetRedisExternalAddr(),
 		"database", a.Config.Storage.Database.GetDatabaseExternalAddr(),
 	)
-	for name, chain := range a.Config.Chain.Chains {
+	chains := a.Config.Chains()
+	for name, chain := range chains {
 		logger.Info("chain configured",
 			"chain", name,
 			"type", chain.NetworkType,
 			"chain_id", chain.ChainID,
-			"rpc", config.RedactURL(chain.RPC.HTTP),
+			"rpc", domain.RedactURL(chain.RPC.HTTP),
 		)
 	}
 
 	// Push Grafana dashboard (auto-generated from chain config)
 	if a.Config.Observability.Grafana.Enabled {
-		gf := grafana.NewClient(a.Config.Observability.Grafana)
-		if err := gf.PushDashboard(a.Config.Chain.Chains); err != nil {
+		gc := a.Config.Observability.Grafana
+		gf := grafana.NewClient(grafana.Options{URL: gc.URL, APIKey: gc.APIKey})
+		if err := gf.PushDashboard(chains); err != nil {
 			logger.Warn("grafana dashboard push failed (non-fatal)", "error", err)
 		}
 	}
@@ -107,7 +112,7 @@ func (a *App) runIndexer(cmd *cobra.Command, _ []string) {
 
 	// Move persisted state of any chain whose id was renamed before listeners
 	// read it. Refuse to start on failure rather than index on a split state.
-	for _, m := range a.Config.Chain.ApplicableMigrations() {
+	for _, m := range domain.ApplicableMigrations(chains) {
 		moved, err := persistence.MigrateChainID(ctx, a.redisClient, m.From, m.To)
 		if err != nil {
 			logger.Error("chain id migration failed", "from", m.From, "to", m.To, "error", err)
@@ -120,7 +125,7 @@ func (a *App) runIndexer(cmd *cobra.Command, _ []string) {
 
 	// Reset chain state if --reset flag is set
 	if a.indexerReset != nil && *a.indexerReset {
-		for name, chain := range a.Config.Chain.Chains {
+		for name, chain := range chains {
 			if err := store.ClearChainState(ctx, chain.ChainID); err != nil {
 				logger.Error("failed to clear chain state", "chain", name, "error", err)
 			} else {
@@ -136,17 +141,14 @@ func (a *App) runIndexer(cmd *cobra.Command, _ []string) {
 	startEventProcessor(&processorWG, pub)
 
 	// Per-chain indexers + confirmation trackers
-	for name, chain := range a.Config.Chain.Chains {
-		chain.Name = name
-		a.Config.Chain.Chains[name] = chain
+	deps := blockchain.Deps{Watched: registry, Publisher: pub, Store: store, Status: status}
+	for name, chain := range chains {
 		status.Register(name, chain.ChainID, string(chain.NetworkType))
-		startChainIndexer(&wg, ctx, name, chain, registry, pub, store, status, a.indexerReset != nil && *a.indexerReset)
+		startChainIndexer(&wg, ctx, name, chain, deps, status)
 
-		switch chain.NetworkType {
-		case domain.EVM:
-			startConfirmationTracker(&wg, ctx, name, application.NewConfirmationTracker(chain, store, pub))
-		case domain.SVM:
-			startConfirmationTracker(&wg, ctx, name, application.NewSVMConfirmationTracker(chain, store, pub))
+		// nil for networks whose transactions are final on arrival (Stellar).
+		if tracker := blockchain.NewConfirmationTracker(chain, store, pub); tracker != nil {
+			startConfirmationTracker(&wg, ctx, name, tracker)
 		}
 	}
 
@@ -201,14 +203,15 @@ func startEventProcessor(wg *sync.WaitGroup, pub *pubsub.ChannelPublisher) {
 	}()
 }
 
-func startChainIndexer(wg *sync.WaitGroup, ctx context.Context, name string, chain config.ChainConfig, registry ports.AddressRegistry, pub *pubsub.ChannelPublisher, store ports.BlockStore, status *httpsrv.StatusRegistry, reset bool) {
-	ci, err := application.NewChainIndexer(ctx, name, chain, registry, pub, store, status, reset)
+func startChainIndexer(wg *sync.WaitGroup, ctx context.Context, name string, chain domain.Chain, deps blockchain.Deps, status *httpsrv.StatusRegistry) {
+	listener, err := blockchain.NewListener(chain, deps)
 	if err != nil {
 		logger.Error("failed to create indexer", "chain", name, "error", err)
 		sentry.CaptureTransferError(name, chain.ChainID, err)
 		status.SetError(chain.ChainID, err.Error())
 		return
 	}
+	ci := application.NewChainIndexer(ctx, name, chain, listener)
 
 	wg.Add(1)
 	go func() {
@@ -221,12 +224,7 @@ func startChainIndexer(wg *sync.WaitGroup, ctx context.Context, name string, cha
 	}()
 }
 
-// confirmationTracker promotes pending events to confirmed for one chain.
-type confirmationTracker interface {
-	Start(ctx context.Context) error
-}
-
-func startConfirmationTracker(wg *sync.WaitGroup, ctx context.Context, name string, ct confirmationTracker) {
+func startConfirmationTracker(wg *sync.WaitGroup, ctx context.Context, name string, ct ports.ConfirmationTracker) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()

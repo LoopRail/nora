@@ -17,7 +17,6 @@ import (
 
 	"github.com/LoopRail/nora/internal/consts"
 	"github.com/LoopRail/nora/internal/domain"
-	"github.com/LoopRail/nora/internal/infrastructure/config"
 	"github.com/LoopRail/nora/internal/ports"
 	"github.com/LoopRail/nora/pkg/logger"
 )
@@ -59,7 +58,7 @@ type retryEntry struct {
 }
 
 type SVMListener struct {
-	chain   config.ChainConfig
+	chain   domain.Chain
 	watched ports.AddressRegistry
 	pub     ports.Publisher
 	store   ports.BlockStore
@@ -72,7 +71,7 @@ type SVMListener struct {
 	retry    map[solana.Signature]*retryEntry
 }
 
-func NewSVMListener(chain config.ChainConfig, watched ports.AddressRegistry, pub ports.Publisher, store ports.BlockStore, status ports.StatusUpdater, _ bool) *SVMListener {
+func NewSVMListener(chain domain.Chain, watched ports.AddressRegistry, pub ports.Publisher, store ports.BlockStore, status ports.StatusUpdater) *SVMListener {
 	return &SVMListener{
 		chain:    chain,
 		watched:  watched,
@@ -167,7 +166,7 @@ func (s *SVMListener) startWSWithReconnect(ctx context.Context, wsRPC string) er
 			return nil
 		}
 
-		logger.Info("svm: connecting ws", "event", "ws_connecting", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "rpc", config.RedactURL(wsRPC))
+		logger.Info("svm: connecting ws", "event", "ws_connecting", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "rpc", domain.RedactURL(wsRPC))
 
 		started := time.Now()
 		err := s.runWS(ctx, wsRPC)

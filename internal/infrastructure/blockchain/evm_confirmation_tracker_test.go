@@ -1,4 +1,4 @@
-package application
+package blockchain
 
 import (
 	"context"
@@ -12,7 +12,6 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient"
 
 	"github.com/LoopRail/nora/internal/domain"
-	"github.com/LoopRail/nora/internal/infrastructure/config"
 )
 
 // evmNode serves a fixed head and one canonical block, returning that block's hash.
@@ -61,7 +60,7 @@ func TestEVMTracker_ConfirmsAfterEnoughConfirmations(t *testing.T) {
 	ev := evmEvent("0xaa", 90, hash.Hex())
 	st, pub := newMemStore(ev), &recPub{}
 
-	ct := NewConfirmationTracker(config.ChainConfig{ChainID: 1, Confirmations: 5}, st, pub)
+	ct := NewEVMConfirmationTracker(domain.Chain{ChainID: 1, Confirmations: 5}, st, pub)
 	if err := ct.check(context.Background(), client); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +76,7 @@ func TestEVMTracker_WaitsForConfirmations(t *testing.T) {
 	client, hash := evmNode(t, 93, 90) // 4 confirmations (90..93)
 	st, pub := newMemStore(evmEvent("0xaa", 90, hash.Hex())), &recPub{}
 
-	ct := NewConfirmationTracker(config.ChainConfig{ChainID: 1, Confirmations: 5}, st, pub)
+	ct := NewEVMConfirmationTracker(domain.Chain{ChainID: 1, Confirmations: 5}, st, pub)
 	if err := ct.check(context.Background(), client); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +89,7 @@ func TestEVMTracker_ReorgDropsEventWithoutPublishing(t *testing.T) {
 	client, _ := evmNode(t, 100, 90)
 	st, pub := newMemStore(evmEvent("0xaa", 90, common.HexToHash("0xdead").Hex())), &recPub{}
 
-	ct := NewConfirmationTracker(config.ChainConfig{ChainID: 1, Confirmations: 5}, st, pub)
+	ct := NewEVMConfirmationTracker(domain.Chain{ChainID: 1, Confirmations: 5}, st, pub)
 	if err := ct.check(context.Background(), client); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +105,7 @@ func TestEVMTracker_PublishFailureKeepsPending(t *testing.T) {
 	client, hash := evmNode(t, 100, 90)
 	st := newMemStore(evmEvent("0xaa", 90, hash.Hex()))
 
-	ct := NewConfirmationTracker(config.ChainConfig{ChainID: 1, Confirmations: 5}, st, &recPub{err: context.DeadlineExceeded})
+	ct := NewEVMConfirmationTracker(domain.Chain{ChainID: 1, Confirmations: 5}, st, &recPub{err: context.DeadlineExceeded})
 	if err := ct.check(context.Background(), client); err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +120,7 @@ func TestEVMTracker_SameTxDifferentLogIndexAreIndependent(t *testing.T) {
 	b.LogIndex = 1
 	st, pub := newMemStore(a, b), &recPub{}
 
-	ct := NewConfirmationTracker(config.ChainConfig{ChainID: 1, Confirmations: 5}, st, pub)
+	ct := NewEVMConfirmationTracker(domain.Chain{ChainID: 1, Confirmations: 5}, st, pub)
 	if err := ct.check(context.Background(), client); err != nil {
 		t.Fatal(err)
 	}

@@ -16,7 +16,6 @@ import (
 	"github.com/gagliardetto/solana-go/rpc/ws"
 
 	"github.com/LoopRail/nora/internal/domain"
-	"github.com/LoopRail/nora/internal/infrastructure/config"
 )
 
 const usdcMint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
@@ -159,13 +158,13 @@ func newSVMFixture(t *testing.T) *svmFixture {
 	}
 
 	pub, store := &fakePub{}, &fakeStore{}
-	chain := config.ChainConfig{
+	chain := domain.Chain{
 		ChainID: 900, Name: "solana-test", NetworkType: domain.SVM,
-		RPC:    config.RPC{HTTP: mock.srv.URL},
+		RPC:    domain.RPC{HTTP: mock.srv.URL},
 		Tokens: []domain.Token{{Symbol: "USDC", Address: usdcMint}},
 	}
 	reg := &fakeRegistry{list: []string{owner.String()}}
-	l := NewSVMListener(chain, reg, pub, store, nil, false)
+	l := NewSVMListener(chain, reg, pub, store, nil)
 	l.setLastSlot(900) // already initialised, so poll scans instead of skipping history
 
 	mock.handle("getSlot", func([]json.RawMessage) (any, error) { return 1000, nil })
@@ -275,7 +274,7 @@ func TestSVMPoll_SkipsOldAndFailedSignatures(t *testing.T) {
 
 func TestSVMPoll_InitialisesCursorWithoutBackfill(t *testing.T) {
 	f := newSVMFixture(t)
-	f.l = NewSVMListener(f.l.chain, &fakeRegistry{list: []string{f.owner.String()}}, f.pub, f.store, nil, false)
+	f.l = NewSVMListener(f.l.chain, &fakeRegistry{list: []string{f.owner.String()}}, f.pub, f.store, nil)
 	f.serveSignatures()
 
 	if _, err := f.l.poll(context.Background(), rpc.New(f.mock.srv.URL)); err != nil {

@@ -2,76 +2,92 @@ package config
 
 import (
 	"fmt"
-	"net/url"
-	"strings"
+	"os"
+	"path/filepath"
 
-	"github.com/LoopRail/nora/internal/consts"
+	"github.com/emperorsixpacks/yamlx"
+
 	"github.com/LoopRail/nora/internal/domain"
 )
 
-const (
-	PermitEIP2612 domain.PermitType = domain.PermitType(consts.PermitEIP2612)
-	PermitNone    domain.PermitType = domain.PermitType(consts.PermitNone)
-)
+// The types in this file are the YAML schema of the chain files
+// (config/mainnet.yaml, config/testnet.yaml). They are mapped to the plain
+// domain types with Domain(); nothing outside this package should depend on
+// the YAML shape.
 
+// RPC is a chain's endpoints as written in YAML.
 type RPC struct {
 	HTTP string `yaml:"http"`
 	WSS  string `yaml:"wss"`
 }
 
-func (r RPC) Validate() error {
-	if r.HTTP == "" {
-		return fmt.Errorf("rpc.http is required")
-	}
-	if !strings.HasPrefix(r.HTTP, "http://") && !strings.HasPrefix(r.HTTP, "https://") {
-		return fmt.Errorf("rpc.http must be a full URL (http:// or https://), got %s", RedactURL(r.HTTP))
-	}
-	if r.WSS != "" && !strings.HasPrefix(r.WSS, "ws://") && !strings.HasPrefix(r.WSS, "wss://") {
-		return fmt.Errorf("rpc.wss must be a full URL (ws:// or wss://), got %s", RedactURL(r.WSS))
-	}
-	return nil
+// TokenConfig is one tracked token as written in YAML.
+type TokenConfig struct {
+	Symbol        string `yaml:"symbol"`
+	Address       string `yaml:"address"`
+	Decimals      int    `yaml:"decimals"`
+	Permit        string `yaml:"permit,omitempty"`
+	EventAddress  string `yaml:"event_address,omitempty"`
+	EventDecimals int    `yaml:"event_decimals,omitempty"`
 }
 
-// RedactURL reduces an endpoint to scheme://host so it can be logged or put in
-// an error. RPC URLs routinely carry API keys in the path or query string.
-func RedactURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return "<redacted>"
-	}
-	return u.Scheme + "://" + u.Host
-}
-
+// ChainConfig is one chain as written in YAML.
 type ChainConfig struct {
-	Name          string             `yaml:"-"`
 	ChainID       int64              `yaml:"chain_id"`
 	RPC           RPC                `yaml:"rpc"`
 	Confirmations int                `yaml:"confirmations"`
 	NetworkType   domain.NetworkType `yaml:"network_type"`
-	Tokens        []domain.Token     `yaml:"tokens"`
+	Tokens        []TokenConfig      `yaml:"tokens"`
 }
 
-// TokenBySymbol is a convenience lookup
-func (c *ChainConfig) TokenBySymbol(symbol string) (*domain.Token, bool) {
-	for i := range c.Tokens {
-		if c.Tokens[i].Symbol == symbol {
-			return &c.Tokens[i], true
+// Domain maps the YAML shape to the domain type; name is the chain's key in the file.
+func (c ChainConfig) Domain(name string) domain.Chain {
+	tokens := make([]domain.Token, len(c.Tokens))
+	for i, t := range c.Tokens {
+		tokens[i] = domain.Token{
+			Symbol:        t.Symbol,
+			Address:       t.Address,
+			Decimals:      t.Decimals,
+			Permit:        domain.PermitType(t.Permit),
+			EventAddress:  t.EventAddress,
+			EventDecimals: t.EventDecimals,
 		}
 	}
-	return nil, false
+	return domain.Chain{
+		Name:          name,
+		ChainID:       c.ChainID,
+		RPC:           domain.RPC{HTTP: c.RPC.HTTP, WSS: c.RPC.WSS},
+		Confirmations: c.Confirmations,
+		NetworkType:   c.NetworkType,
+		Tokens:        tokens,
+	}
 }
 
+// TokensConfig is the content of a chain file: chains by name.
 type TokensConfig struct {
 	Chains map[string]ChainConfig `yaml:",inline"`
 }
 
-// ChainByID looks up a chain across all EVM chains
-func (c *TokensConfig) ChainByID(chainID int64) (*ChainConfig, string, bool) {
-	for name, chain := range c.Chains {
-		if chain.ChainID == chainID {
-			ch := chain
-			return &ch, name, true
-		}
+// Domain maps every chain to its domain type, keyed by name.
+func (t TokensConfig) Domain() map[string]domain.Chain {
+	out := make(map[string]domain.Chain, len(t.Chains))
+	for name, c := range t.Chains {
+		out[name] = c.Domain(name)
 	}
-	return nil, "", false
+	return out
+}
+
+// LoadChains reads one chain file (e.g. config/mainnet.yaml), resolving ${VAR}
+// placeholders and includes relative to the file.
+func LoadChains(path string) (*TokensConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read config: %w", err)
+	}
+
+	var cfg TokensConfig
+	if err := yamlx.Unmarshal(data, &cfg, yamlx.WithBasePath(filepath.Dir(path))); err != nil {
+		return nil, fmt.Errorf("decode config: %w", err)
+	}
+	return &cfg, nil
 }
