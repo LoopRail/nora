@@ -446,16 +446,18 @@ nora
 │       ├── persistence/       # Redis block store, address registry, chain-id migration
 │       ├── pubsub/            # In-process event channel
 │       └── wallet/            # HD derivation, signing, master wallet loading
-├── pkg/                       # Reusable, no imports from internal/
-│   ├── blnk/                  # Blnk ledger client
-│   ├── vault/                 # HashiCorp Vault client + reference resolver
-│   │   ├── infisical/         #   Infisical client + env loader (same Reader interface)
-│   │   └── vaulttest/         #   in-memory fake, for tests only
-│   ├── tokens/                # Chain/token config loader
-│   ├── grafana/               # Per-chain dashboard generator
-│   ├── logger/                # slog with colours + JSON mode
-│   ├── loki/                  # Direct log push to Loki
-│   └── sentry/                # Error tracking
+├── pkg/
+│   │                          # Reusable in other repos (import nothing from nora):
+│   ├── blnk/                  #   Blnk ledger client
+│   ├── vault/                 #   HashiCorp Vault client + reference resolver
+│   │   ├── infisical/         #     Infisical client + env loader (same Reader interface)
+│   │   └── vaulttest/         #     in-memory fake, for tests only
+│   ├── logger/                #   slog with colours + JSON mode
+│   ├── loki/                  #   Direct log push to Loki
+│   │                          # nora-specific (they import internal/infrastructure/config):
+│   ├── tokens/                #   Chain/token config loader
+│   ├── grafana/               #   Per-chain dashboard generator
+│   └── sentry/                #   Error tracking
 ├── config/                    # Chain and environment configs
 ├── docs/assets/               # Logo (logo.svg, logo-mark.svg)
 ├── docker/                    # Dockerfiles (prod, dev, grafana)
