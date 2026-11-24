@@ -133,3 +133,30 @@ func TestStart_ServesAndShutsDownOnCancel(t *testing.T) {
 		t.Fatal("server did not shut down")
 	}
 }
+
+// newRunningServer starts the real server on a free port and returns its base URL.
+func newRunningServer(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+
+	h := NewHealthServer(addr, nil, NewStatusRegistry(), "testnet", "dev")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = h.Start(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	for i := 0; i < 100; i++ {
+		if resp, err := nethttp.Get("http://" + addr + "/health"); err == nil {
+			resp.Body.Close()
+			return "http://" + addr
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("server never came up")
+	return ""
+}

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>nora</title>
+  <defs>
+    <linearGradient id="flow" x1="30" y1="30" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#34d399"/>
+      <stop offset="1" stop-color="#60a5fa"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="#0b1220"/>
+  <!-- simplified mark: a bolder "n" so it stays legible at 16px -->
+  <path d="M41 94V34M41 62C41 45 52 34 66 34C81 34 91 45 91 62V94"
+        fill="none" stroke="url(#flow)" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -4,11 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nora Indexer</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <script src="https://unpkg.com/htmx.org@2.0.4"></script>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { font-family: 'SF Mono', 'Fira Code', monospace; background: #0a0a0a; color: #e0e0e0; padding: 2rem; }
   .header { margin-bottom: 2rem; }
+  .brand { display: flex; align-items: center; gap: 0.9rem; }
+  .brand img { width: 40px; height: 40px; flex: none; }
   .header h1 { font-size: 1.5rem; color: #fff; font-weight: 600; }
   .header .sub { color: #666; font-size: 0.85rem; margin-top: 0.25rem; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 1rem; }
@@ -32,9 +35,12 @@
 </style>
 </head>
 <body>
-  <div class="header">
-    <h1>nora indexer</h1>
-    <div class="sub">multi-chain deposit monitor — <span id="network-badge" class="state state-starting">loading...</span></div>
+  <div class="header brand">
+    <img src="/favicon.svg" alt="nora" width="40" height="40">
+    <div>
+      <h1>nora indexer</h1>
+      <div class="sub">multi-chain deposit monitor — <span id="network-badge" class="state state-starting">loading...</span></div>
+    </div>
   </div>
   <div id="chains" class="grid"
        hx-get="/api/chains"

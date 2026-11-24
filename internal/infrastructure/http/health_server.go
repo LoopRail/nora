@@ -35,6 +35,7 @@ func NewHealthServer(addr string, store ports.BlockStore, status *StatusRegistry
 func (h *HealthServer) Start(ctx context.Context) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", h.handleDashboard)
+	mux.HandleFunc("/favicon.svg", h.handleFavicon)
 	mux.HandleFunc("/health", h.handleHealth)
 	mux.HandleFunc("/api/status", h.handleAPIStatus)
 	mux.HandleFunc("/api/chains", h.handleChainsHTML)
@@ -56,6 +57,18 @@ func (h *HealthServer) Start(ctx context.Context) error {
 		return fmt.Errorf("health server: %w", err)
 	}
 	return nil
+}
+
+// handleFavicon serves the embedded logo (also used in the dashboard header).
+func (h *HealthServer) handleFavicon(w http.ResponseWriter, _ *http.Request) {
+	data, err := publicFS.ReadFile("public/favicon.svg")
+	if err != nil {
+		http.NotFound(w, nil)
+		return
+	}
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(data)
 }
 
 func (h *HealthServer) handleHealth(w http.ResponseWriter, _ *http.Request) {
