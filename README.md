@@ -261,6 +261,53 @@ Design notes:
   Not yet: search, snapshots, reconciliation, hooks and API-key management
   (their endpoints differ between Blnk versions; add them against your version).
 
+## Infisical (secrets as environment variables)
+
+If your secrets live in [Infisical](https://infisical.com), nora can load them
+into the environment **before the config file is read**, so the `${VAR}`
+placeholders in `config/*.yaml` (`LEDGER_API_KEY`, `HELIUS_API_KEY`,
+`REDIS_HOST`, ...) are filled from Infisical, the same job `infisical run` does.
+
+```bash
+export INFISICAL_ENABLED=true            # or pass --infisical
+export INFISICAL_PROJECT_ID=...
+export INFISICAL_ENVIRONMENT=prod        # environment slug (default dev)
+export INFISICAL_SECRET_PATH=/,/nora     # folders to load; later ones win (default /)
+export INFISICAL_TOKEN=...               # a machine-identity access token ...
+#   ... or Universal Auth:
+# export INFISICAL_UNIVERSAL_AUTH_CLIENT_ID=... INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET=...
+# export INFISICAL_DOMAIN=https://eu.infisical.com   # EU cloud or self-hosted (default https://app.infisical.com)
+go run ./cmd/nora indexer
+```
+
+These settings come from the environment (or the flag), not the config file,
+because the config hasn't been read yet; the names match the Infisical CLI.
+
+- **Off unless enabled, and it fails closed.** If Infisical is enabled but
+  unreachable, misconfigured or rejects the credentials, startup stops instead
+  of running with missing secrets.
+- **Existing environment variables win** by default, so CI and compose
+  overrides keep working. Set `INFISICAL_OVERRIDE_ENV=true` for the CLI's
+  behaviour (Infisical wins). Shell-critical names (`PATH`, `HOME`, `USER`,
+  `SHELL`, `XDG_*`, `LC_*`, ...) are never touched, and secret names that
+  aren't valid variable names are skipped and reported by name.
+- **Credentials are scrubbed**: the token and client secret are removed from the
+  process environment right after login. Logs list counts and names, never values.
+- A secret whose value is hidden from the identity is an error, not an empty variable.
+- Secret references (`${OTHER}`) and imports are expanded by Infisical; folder
+  secrets override imported ones.
+
+`pkg/vault/infisical` also implements `vault.Reader` (a folder is a "secret", the
+secret names are its fields), so it plugs into anything written for
+`pkg/vault`, e.g. `vault.ResolveRefs`, and it is reusable in other repos:
+
+```go
+cfg := infisical.ConfigFromEnv(os.LookupEnv)       // or embed infisical.Config in your own config
+c, err := infisical.New(ctx, cfg)                  // logs in (Universal Auth) and renews when the token expires
+res, err := c.LoadEnv(ctx)                         // export as env vars; res lists NAMES only
+v, err := c.GetSecretValue(ctx, "/nora", "LEDGER_API_KEY")
+```
+
 ## Dashboard
 
 Visit `localhost:9090` for the HTMX status dashboard showing:
