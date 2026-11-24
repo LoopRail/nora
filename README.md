@@ -17,6 +17,7 @@ internal ledger ([Blnk](https://blnkfinance.com)) with secrets kept in
 - [Quick start](#quick-start)
 - [Commands](#commands)
 - [How it works](#how-it-works)
+- [Architecture](#architecture)
 - [Chains](#chains)
 - [Watched addresses](#watched-addresses)
 - [Configuration](#configuration)
@@ -105,6 +106,51 @@ Things worth knowing:
   consumes them; recording them in the ledger is the next step.
 - Amounts are integers in the token's smallest unit (USDC: 6 decimals; 7 on Stellar).
 
+## Architecture
+
+nora follows Clean Architecture: source dependencies point inward only.
+
+```
+cmd/nora  (composition root: wires everything together)
+   │
+   ├──> internal/infrastructure/*   adapters: Redis, HTTP, chain RPC, YAML config, Grafana, Sentry, wallet
+   │            │
+   ▼            ▼
+internal/application   use cases (run a chain's listener)
+   │
+   ▼
+internal/ports         interfaces the use cases and adapters meet at
+   │
+   ▼
+internal/domain        Chain, TransferEvent, tokens, addresses, chain-registry rules
+internal/consts
+```
+
+| Layer | May depend on |
+|-------|---------------|
+| `domain`, `consts` | `consts` only (plus two small address libraries) |
+| `ports` | `domain` |
+| `application` | `domain`, `ports`, `pkg` |
+| `infrastructure/*` | `domain`, `ports`, `pkg`; **never** `application` or each other |
+| `pkg/*` | other `pkg` only, so each can be lifted into another repo |
+| `cmd` | everything (it is where adapters are chosen and combined) |
+
+This is enforced, not just documented: `internal/archtest` reads the real import
+graph and fails the build on a violation (for example the application layer
+importing an adapter, `pkg` importing `internal`, or the domain pulling in a
+Redis client). New packages must be assigned a layer there.
+
+Where things go:
+
+- **A new chain type** (say, Tron): add the network constant and its validation to
+  `domain`, implement `ports.ChainListener` (and `ports.ConfirmationTracker` if
+  it has pending states) in `infrastructure/blockchain`, and register it in
+  `blockchain/factory.go`. Nothing in `application` changes.
+- **A new store or sink** (Postgres, NATS, ...): implement the interface in
+  `internal/ports` in a new `infrastructure/<name>` package and wire it in `cmd`.
+- **Config** is only a YAML schema (`infrastructure/config`) that maps into plain
+  domain types; nothing else depends on its shape.
+
 ## Chains
 
 | Chain | Type | Network | Chain ID | Token |
@@ -122,7 +168,7 @@ Things worth knowing:
 
 Chains are declared in `config/mainnet.yaml` and `config/testnet.yaml` (which one
 is used depends on `env.network`) and are validated when the config loads
-(`config.ValidateChains`), so a bad entry fails startup with every problem listed.
+(`domain.ValidateChains`), so a bad entry fails startup with every problem listed.
 To add a chain, add an entry to the right file.
 
 ### Chain IDs
@@ -433,31 +479,29 @@ set, a per-chain dashboard is generated on startup. Sentry is optional
 
 ```
 nora
-├── cmd/nora/                  # CLI: indexer, watch, wallet, ledger, api
+├── cmd/nora/                  # CLI + composition root: indexer, watch, wallet, ledger, api
 ├── internal/
-│   ├── application/           # Chain indexer orchestration, EVM + SVM confirmation trackers
+│   ├── domain/                # Chain, TransferEvent, tokens, addresses, Stellar strkeys, registry rules
 │   ├── consts/                # Network types, reserved chain-id range, intervals
-│   ├── domain/                # Transfer events, addresses, tokens, Stellar strkeys
-│   ├── ports/                 # Interfaces: listener, publisher, stores
-│   └── infrastructure/
-│       ├── blockchain/        # EVM, Solana and Stellar listeners
-│       ├── config/            # YAML config, chain registry validation
-│       ├── http/              # Health server + HTMX dashboard
-│       ├── persistence/       # Redis block store, address registry, chain-id migration
-│       ├── pubsub/            # In-process event channel
-│       └── wallet/            # HD derivation, signing, master wallet loading
-├── pkg/
-│   │                          # Reusable in other repos (import nothing from nora):
+│   ├── ports/                 # Interfaces: ChainListener, ConfirmationTracker, Publisher, stores
+│   ├── application/           # Use cases: ChainIndexer runs a chain's listener
+│   ├── archtest/              # Test that enforces the layering above
+│   └── infrastructure/        # Adapters; independent of each other
+│       ├── blockchain/        #   EVM, Solana, Stellar listeners + confirmation trackers + factory
+│       ├── config/            #   YAML schema, env/Vault resolution, mapping to domain types
+│       ├── grafana/           #   Per-chain dashboard generator
+│       ├── http/              #   Health server + HTMX dashboard
+│       ├── persistence/       #   Redis block store, address registry, chain-id migration
+│       ├── pubsub/            #   In-process event channel
+│       ├── sentry/            #   Error tracking
+│       └── wallet/            #   HD derivation, signing, master wallet loading
+├── pkg/                       # Reusable in other repos: import nothing from nora's internal/
 │   ├── blnk/                  #   Blnk ledger client
 │   ├── vault/                 #   HashiCorp Vault client + reference resolver
 │   │   ├── infisical/         #     Infisical client + env loader (same Reader interface)
 │   │   └── vaulttest/         #     in-memory fake, for tests only
 │   ├── logger/                #   slog with colours + JSON mode
-│   ├── loki/                  #   Direct log push to Loki
-│   │                          # nora-specific (they import internal/infrastructure/config):
-│   ├── tokens/                #   Chain/token config loader
-│   ├── grafana/               #   Per-chain dashboard generator
-│   └── sentry/                #   Error tracking
+│   └── loki/                  #   Direct log push to Loki
 ├── config/                    # Chain and environment configs
 ├── docs/assets/               # Logo (logo.svg, logo-mark.svg)
 ├── docker/                    # Dockerfiles (prod, dev, grafana)
@@ -476,7 +520,8 @@ go vet ./...
 golangci-lint run ./...          # lint (if installed)
 ```
 
-The test suite needs no external services: Redis is simulated with miniredis, and
+`go test ./...` includes `internal/archtest`, which fails if a change breaks the
+layering rules in [Architecture](#architecture). The test suite needs no external services: Redis is simulated with miniredis, and
 chain nodes, Blnk, Vault and Infisical are replaced by in-process HTTP/WebSocket
 fakes. The end-to-end tests in `cmd/nora` run the real command tree against them.
 
