@@ -20,6 +20,7 @@ type App struct {
 	Config       *config.AppConfig
 	redisClient  *redis.Client
 	indexerReset *bool
+	useInfisical bool
 }
 
 func NewApp() *App {
@@ -38,6 +39,12 @@ func (a *App) NewRootCmd() *cobra.Command {
 		"config", "c",
 		"config/config.dev.yaml",
 		"path to config file",
+	)
+
+	cmd.PersistentFlags().BoolVar(
+		&a.useInfisical,
+		"infisical", false,
+		"load secrets from Infisical into the environment before reading the config (or set INFISICAL_ENABLED=true)",
 	)
 
 	cmd.AddCommand(
@@ -76,6 +83,12 @@ func (a *App) loadConfig(cmd *cobra.Command, _ []string) error {
 	}
 
 	logger.Info("loading config", "file", a.configFile)
+
+	// Secrets first: the config's ${VAR} substitutions read the environment.
+	if err := a.bootstrapSecrets(cmd); err != nil {
+		return err
+	}
+
 	cfg, err := config.LoadConfig(a.configFile)
 	if err != nil {
 		return err
