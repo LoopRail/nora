@@ -3,6 +3,7 @@ package domain
 import (
 	"crypto/ecdsa"
 	"encoding/hex"
+	"fmt"
 
 	"crypto/ed25519"
 
@@ -53,4 +54,26 @@ func PrivateKeyFromEVM(key *ecdsa.PrivateKey) PrivateKey {
 
 func PrivateKeyFromSVM(key ed25519.PrivateKey) PrivateKey {
 	return PrivateKey(base58.Encode(key))
+}
+
+// ValidateAddress checks that addr is well formed for the given network, so a
+// typo is rejected up front instead of being watched forever without ever matching.
+func ValidateAddress(network NetworkType, addr string) error {
+	switch network {
+	case EVM:
+		if len(addr) != 42 || !common.IsHexAddress(addr) {
+			return fmt.Errorf("%q is not a valid EVM address (expected 0x followed by 40 hex characters)", addr)
+		}
+	case SVM:
+		if !IsSolanaAddress(addr) {
+			return fmt.Errorf("%q is not a valid Solana address (expected base58 for 32 bytes)", addr)
+		}
+	case Stellar:
+		if !IsStellarAccount(addr) {
+			return fmt.Errorf("%q is not a valid Stellar account (expected a G... address)", addr)
+		}
+	default:
+		return fmt.Errorf("cannot validate addresses for network %q", network)
+	}
+	return nil
 }

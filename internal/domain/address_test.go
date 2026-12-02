@@ -63,3 +63,37 @@ func TestAddress_Type_RejectsCorruptedStellar(t *testing.T) {
 		t.Error("address with a bad checksum was accepted as Stellar")
 	}
 }
+
+func TestValidateAddress(t *testing.T) {
+	const (
+		evm = "0xF39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+		sol = "7xLk17EQQ5KLDLDe44wCmupJKJjTGd8hs3eSVVhCx932"
+	)
+	tests := []struct {
+		name    string
+		network NetworkType
+		addr    string
+		ok      bool
+	}{
+		{"evm checksummed", EVM, evm, true},
+		{"evm lower", EVM, "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266", true},
+		{"evm no prefix", EVM, evm[2:], false},
+		{"evm too short", EVM, "0x1234", false},
+		{"evm too long", EVM, evm + "00", false},
+		{"evm not hex", EVM, "0x" + "zz" + evm[4:], false},
+		{"evm empty", EVM, "", false},
+		{"solana", SVM, sol, true},
+		{"solana system program", SVM, "11111111111111111111111111111111", true},
+		{"solana: evm address", SVM, evm, false},
+		{"solana: too short", SVM, "abc", false},
+		{"stellar", Stellar, usdcIssuerMainnet, true},
+		{"stellar: bad checksum", Stellar, usdcIssuerMainnet[:55] + "A", false},
+		{"stellar: muxed is not a deposit account", Stellar, EncodeStellarMuxed(mustDecodeAccount(t, usdcIssuerMainnet), 1), false},
+		{"unknown network", "bitcoin", evm, false},
+	}
+	for _, tt := range tests {
+		if err := ValidateAddress(tt.network, tt.addr); (err == nil) != tt.ok {
+			t.Errorf("%s: err = %v, want ok=%v", tt.name, err, tt.ok)
+		}
+	}
+}
