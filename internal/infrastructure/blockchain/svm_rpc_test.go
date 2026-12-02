@@ -103,6 +103,10 @@ func withCtx(result any) map[string]any {
 // depositTx is a parsed getTransaction response: a transferChecked of 2.5 USDC
 // from someone into dstATA.
 func depositTx(slot uint64, dstATA string) map[string]any {
+	return depositTxAmount(slot, dstATA, "2500000")
+}
+
+func depositTxAmount(slot uint64, dstATA, amount string) map[string]any {
 	return map[string]any{
 		"slot": slot,
 		"transaction": map[string]any{
@@ -121,7 +125,7 @@ func depositTx(slot uint64, dstATA string) map[string]any {
 							"destination": dstATA,
 							"authority":   "SenderWallet111111111111111111111111111111",
 							"mint":        usdcMint,
-							"tokenAmount": map[string]any{"amount": "2500000", "decimals": 6},
+							"tokenAmount": map[string]any{"amount": amount, "decimals": 6},
 						},
 					},
 				}},
