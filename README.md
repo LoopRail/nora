@@ -335,6 +335,9 @@ any string.
 
 ### Heads-up: HD derivation path
 
+Account indexes run from 0 to `wallet.MaxIndex` (2^31-1); `Derive` rejects anything
+higher instead of silently producing an out-of-spec wallet.
+
 `wallet.HD` derives deposit addresses with an *unhardened* coin type
 (`m/44'/60/0'/0/N`, and `501` unhardened for Solana), unlike the hardened
 `m/44'/60'/0'/0/N` that MetaMask, Ledger and Phantom use. The same mnemonic
@@ -543,7 +546,10 @@ stores react to them. Scenarios (each in WebSocket and poll mode where relevant)
 - a **re-org**: a deposit the chain later forgets is dropped and never confirmed
 - Arc-style system emitters (18-decimal logs, no double counting)
 - HD-derived deposit addresses: found when deposited to, and the derived key
-  really controls the address
+  really controls the address. Also dozens of index-derived accounts at once
+  (low, large and the very last valid index): each deposit is credited to exactly
+  its own account, unwatched sibling indexes stay silent, and accounts created
+  while the indexer is running are picked up without a restart
 - the whole `nora indexer` command with production timings
 
 They need `anvil` on `PATH` (or `~/.foundry/bin`, or `$NORA_ANVIL`) and skip
