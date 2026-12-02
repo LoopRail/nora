@@ -44,13 +44,28 @@ func pushLog(f *fakeWS, conn int, log map[string]any) {
 	}
 }
 
+type scanCall struct{ head, last uint64 }
+
 type fakeStatus struct {
 	mu     sync.Mutex
 	errors []string
+	scans  []scanCall
 }
 
-func (f *fakeStatus) SetRunning(int64)                  {}
-func (f *fakeStatus) SetScanning(int64, uint64, uint64) {}
+func (f *fakeStatus) SetRunning(int64) {}
+func (f *fakeStatus) SetScanning(_ int64, head, last uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.scans = append(f.scans, scanCall{head, last})
+}
+func (f *fakeStatus) lastScan() (scanCall, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.scans) == 0 {
+		return scanCall{}, false
+	}
+	return f.scans[len(f.scans)-1], true
+}
 func (f *fakeStatus) SetError(_ int64, e string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -279,6 +279,11 @@ func (e *EVMListener) gapFillTick(ctx context.Context, client *ethclient.Client)
 	}
 
 	if last >= head {
+		// Nothing to scan, but the dashboard must still see the current head: live
+		// logs advance the cursor, so without this the status freezes at its start-up values.
+		if e.status != nil {
+			e.status.SetScanning(e.chain.ChainID, head, last)
+		}
 		return
 	}
 

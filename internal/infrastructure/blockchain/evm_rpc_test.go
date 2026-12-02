@@ -227,3 +227,25 @@ func TestEVMGapFillTick_FreshListenerStartsAtHeadWithoutBackfill(t *testing.T) {
 		t.Errorf("backfilled %d chunks from genesis", n)
 	}
 }
+
+// When the cursor is already at the head (live logs keep it there), a tick has
+// nothing to scan but must still report the current head to the dashboard.
+func TestEVMGapFillTick_ReportsTheHeadEvenWhenCaughtUp(t *testing.T) {
+	l, _, _ := newTestEVM(&fakeRegistry{})
+	status := &fakeStatus{}
+	l.status = status
+	l.setLastBlock(100)
+	m := newEVMMock(t, 100, func(getLogsCall) ([]any, error) { return []any{}, nil })
+
+	l.gapFillTick(context.Background(), m.client)
+	if got, ok := status.lastScan(); !ok || got.head != 100 || got.last != 100 {
+		t.Errorf("status after a caught-up tick = %+v (reported=%v), want head 100 / indexed 100", got, ok)
+	}
+
+	// The chain moves on and live logs have not advanced the cursor: the status must follow.
+	m2 := newEVMMock(t, 130, func(getLogsCall) ([]any, error) { return []any{}, nil })
+	l.gapFillTick(context.Background(), m2.client)
+	if got, _ := status.lastScan(); got.head != 130 || got.last != 130 {
+		t.Errorf("status after catching up = %+v, want 130/130", got)
+	}
+}
