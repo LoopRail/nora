@@ -208,12 +208,17 @@ func (d *devChain) send(key *ecdsa.PrivateKey, to *common.Address, data []byte, 
 	if err != nil {
 		d.t.Fatal(err)
 	}
-	price, err := d.client.SuggestGasPrice(ctx)
+	// Price from the block's base fee plus a fixed tip. (SuggestGasPrice is derived
+	// from recent tips, so paying a multiple of it makes the price double every
+	// transaction.)
+	head, err := d.client.HeaderByNumber(ctx, nil)
 	if err != nil {
 		d.t.Fatal(err)
 	}
+	price := new(big.Int).Mul(head.BaseFee, big.NewInt(2))
+	price.Add(price, big.NewInt(1_000_000_000))
 	tx, err := types.SignNewTx(key, types.LatestSignerForChainID(d.chainID), &types.LegacyTx{
-		Nonce: nonce, GasPrice: new(big.Int).Mul(price, big.NewInt(2)), Gas: 3_000_000, To: to, Data: data,
+		Nonce: nonce, GasPrice: price, Gas: 3_000_000, To: to, Data: data,
 	})
 	if err != nil {
 		d.t.Fatal(err)
