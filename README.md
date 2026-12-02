@@ -68,7 +68,7 @@ nora [command] [-c config.yaml] [--infisical]
 | Command | What it does |
 |---------|--------------|
 | `nora indexer [--reset]` | Run the indexer for every configured chain plus the health server. `--reset` clears all chain state (cursors, pending events) and re-indexes from the current head. |
-| `nora watch add <chain_id> <address>` | Start watching an address. |
+| `nora watch add <chain_id> <address>` | Start watching an address. The chain must be in the config and the address valid for its network (a typo is an error, not a silent no-op). |
 | `nora watch list <chain_id>` | List watched addresses for a chain. |
 | `nora watch rm <chain_id> <address>` | Stop watching an address. |
 | `nora wallet address` | Read the master wallet from Vault and print its address (never the key). Needs no Redis. |
@@ -521,9 +521,36 @@ golangci-lint run ./...          # lint (if installed)
 ```
 
 `go test ./...` includes `internal/archtest`, which fails if a change breaks the
-layering rules in [Architecture](#architecture). The test suite needs no external services: Redis is simulated with miniredis, and
-chain nodes, Blnk, Vault and Infisical are replaced by in-process HTTP/WebSocket
-fakes. The end-to-end tests in `cmd/nora` run the real command tree against them.
+layering rules in [Architecture](#architecture). Redis is simulated with
+miniredis, and Blnk, Vault, Infisical and the Solana/Stellar nodes are replaced by
+in-process HTTP/WebSocket fakes. The end-to-end tests in `cmd/nora` run the real
+command tree against them.
+
+### Real-chain tests (EVM)
+
+The EVM indexer is also tested against a **real chain**: [Anvil](https://getfoundry.sh)
+(Foundry) runs a local EVM node, a real ERC-20 is deployed, real signed
+transactions are sent, and the actual listener, confirmation tracker and Redis
+stores react to them. Scenarios (each in WebSocket and poll mode where relevant):
+
+- a deposit is detected with exactly the data the chain recorded, held as pending,
+  and confirmed only at the configured depth; outgoing transfers are reported too
+- counterfeit tokens, zero-value transfers and transfers between unwatched
+  addresses are ignored; addresses match in any letter case
+- several transfers in one transaction, `approve` + `transferFrom` deposits
+- restart catch-up (no duplicates), no history replay on first start, a gap of
+  thousands of blocks, adding and removing watched addresses while running
+- a **re-org**: a deposit the chain later forgets is dropped and never confirmed
+- Arc-style system emitters (18-decimal logs, no double counting)
+- HD-derived deposit addresses: found when deposited to, and the derived key
+  really controls the address
+- the whole `nora indexer` command with production timings
+
+They need `anvil` on `PATH` (or `~/.foundry/bin`, or `$NORA_ANVIL`) and skip
+themselves when it is missing or with `go test -short`. The contracts are in
+`cmd/nora/testdata/contracts` (compiled output is committed, so no `solc` is needed).
+Solana and Stellar have no equivalent local node here, so they rely on the
+fake-RPC tests plus `scripts/smoke-solana.sh` against devnet.
 
 Conventions used throughout: errors and logs never contain secret values, secrets
 and amounts are handled as typed values (`*big.Int` for money), and anything that
