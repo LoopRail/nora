@@ -272,3 +272,74 @@ func TestEVMTokenAddresses_DeduplicatesSharedEmitters(t *testing.T) {
 		t.Errorf("tokenAddresses = %v, want 1 unique emitter", got)
 	}
 }
+
+func TestEVMHandleLog_SameLogReadTwiceIsReportedOnce(t *testing.T) {
+	l, st, pub := newTestEVM(&fakeRegistry{addrs: map[string]bool{watched: true}})
+	log := transferLog(usdc, other, watched)
+	log.BlockHash = common.HexToHash("0xb1")
+
+	// e.g. the live subscription and the gap-fill scan both deliver it
+	for i := 0; i < 3; i++ {
+		if err := l.handleLog(context.Background(), log); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if pub.count() != 1 || st.pendingCount() != 1 {
+		t.Errorf("published %d times, saved %d times; want once each", pub.count(), st.pendingCount())
+	}
+}
+
+func TestEVMHandleLog_ReorgedTransactionInANewBlockIsReportedAgain(t *testing.T) {
+	l, _, pub := newTestEVM(&fakeRegistry{addrs: map[string]bool{watched: true}})
+	first := transferLog(usdc, other, watched)
+	first.BlockHash = common.HexToHash("0xb1")
+	replacement := first // same tx and log index, re-mined into a different block
+	replacement.BlockHash = common.HexToHash("0xb2")
+	replacement.BlockNumber = 11
+
+	_ = l.handleLog(context.Background(), first)
+	_ = l.handleLog(context.Background(), replacement)
+	if pub.count() != 2 {
+		t.Errorf("published %d times; the same tx in a different block after a re-org is a new event", pub.count())
+	}
+}
+
+func TestEVMHandleLog_DifferentLogsOfOneTransactionAreNotMerged(t *testing.T) {
+	l, _, pub := newTestEVM(&fakeRegistry{addrs: map[string]bool{watched: true}})
+	a, b := transferLog(usdc, other, watched), transferLog(usdc, other, watched)
+	a.Index, b.Index = 0, 1
+	_ = l.handleLog(context.Background(), a)
+	_ = l.handleLog(context.Background(), b)
+	if pub.count() != 2 {
+		t.Errorf("published %d times, want 2 (distinct log indexes)", pub.count())
+	}
+}
+
+func TestEVMHandleLog_AFailedLookupDoesNotMarkTheLogHandled(t *testing.T) {
+	reg := &fakeRegistry{addrs: map[string]bool{watched: true}, err: errors.New("redis down")}
+	l, _, pub := newTestEVM(reg)
+	log := transferLog(usdc, other, watched)
+
+	if err := l.handleLog(context.Background(), log); err == nil {
+		t.Fatal("expected the lookup error")
+	}
+	reg.err = nil // Redis is back; the retry must not be swallowed as a duplicate
+	if err := l.handleLog(context.Background(), log); err != nil || pub.count() != 1 {
+		t.Errorf("retry: err=%v published=%d, want 1", err, pub.count())
+	}
+}
+
+func TestEVMClaim_IsBounded(t *testing.T) {
+	l, _, _ := newTestEVM(&fakeRegistry{})
+	for i := 0; i < maxSeenLogs+50; i++ {
+		lg := transferLog(usdc, other, watched)
+		lg.Index = uint(i)
+		l.claim(lg)
+	}
+	l.mu.Lock()
+	n := len(l.seen)
+	l.mu.Unlock()
+	if n > maxSeenLogs {
+		t.Errorf("seen set grew to %d, cap %d", n, maxSeenLogs)
+	}
+}

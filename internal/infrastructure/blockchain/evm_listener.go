@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,7 +46,11 @@ type EVMListener struct {
 	mu        sync.Mutex
 	lastBlock uint64
 	dirty     bool
+	seen      map[string]struct{} // logs already handled in this process, see claim
 }
+
+// maxSeenLogs bounds the in-memory set of handled logs.
+const maxSeenLogs = 20000
 
 func NewEVMListener(chain domain.Chain, watched ports.AddressRegistry, pub ports.Publisher, store ports.BlockStore, status ports.StatusUpdater) *EVMListener {
 	return &EVMListener{
@@ -54,7 +59,27 @@ func NewEVMListener(chain domain.Chain, watched ports.AddressRegistry, pub ports
 		pub:     pub,
 		store:   store,
 		status:  status,
+		seen:    make(map[string]struct{}),
 	}
+}
+
+// claim reports whether this log is new, and marks it handled. The live
+// subscription and the periodic gap-fill scan can both read the same log; without
+// this it would be published twice. The block hash is part of the key so that
+// after a re-org the same transaction mined into a different block still counts.
+// The set is a bounded cache: across restarts delivery stays at-least-once.
+func (e *EVMListener) claim(l ethtypes.Log) bool {
+	key := l.TxHash.Hex() + ":" + strconv.FormatUint(uint64(l.Index), 10) + ":" + l.BlockHash.Hex()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, dup := e.seen[key]; dup {
+		return false
+	}
+	if len(e.seen) >= maxSeenLogs {
+		e.seen = make(map[string]struct{}, maxSeenLogs)
+	}
+	e.seen[key] = struct{}{}
+	return true
 }
 
 func (e *EVMListener) setLastBlock(block uint64) {
@@ -375,6 +400,10 @@ func (e *EVMListener) handleLog(ctx context.Context, l ethtypes.Log) error {
 	amount := tok.ScaleEventAmount(new(big.Int).SetBytes(l.Data))
 	if amount.Sign() == 0 {
 		return nil
+	}
+
+	if !e.claim(l) {
+		return nil // already handled by the other path (live subscription vs gap fill)
 	}
 
 	direction := domain.Outgoing
