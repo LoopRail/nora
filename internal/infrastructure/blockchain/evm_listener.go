@@ -38,6 +38,10 @@ type EVMListener struct {
 	store   ports.BlockStore
 	status  ports.StatusUpdater
 
+	// Zero means the default; set through Deps.Timing.
+	pollInterval    time.Duration
+	gapFillInterval time.Duration
+
 	mu        sync.Mutex
 	lastBlock uint64
 	dirty     bool
@@ -196,7 +200,7 @@ func (e *EVMListener) runWS(ctx context.Context, httpClient *ethclient.Client, w
 		e.status.SetScanning(e.chain.ChainID, head, e.getLastBlock())
 	}
 
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(orDefault(e.gapFillInterval, 30*time.Second))
 	defer ticker.Stop()
 
 	flushTicker := time.NewTicker(flushInterval)
@@ -231,7 +235,7 @@ func (e *EVMListener) runWS(ctx context.Context, httpClient *ethclient.Client, w
 func (e *EVMListener) runPollLoop(ctx context.Context, client *ethclient.Client) error {
 	logger.Info("evm: poll mode active", "event", "poll_active", "chain", e.chain.Name, "chain_id", e.chain.ChainID)
 
-	ticker := time.NewTicker(consts.EVMPollInterval)
+	ticker := time.NewTicker(orDefault(e.pollInterval, consts.EVMPollInterval))
 	defer ticker.Stop()
 
 	flushTicker := time.NewTicker(flushInterval)

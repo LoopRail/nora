@@ -147,7 +147,7 @@ func (a *App) runIndexer(cmd *cobra.Command, _ []string) {
 		startChainIndexer(&wg, ctx, name, chain, deps, status)
 
 		// nil for networks whose transactions are final on arrival (Stellar).
-		if tracker := blockchain.NewConfirmationTracker(chain, store, pub); tracker != nil {
+		if tracker := blockchain.NewConfirmationTracker(chain, store, pub, deps.Timing); tracker != nil {
 			startConfirmationTracker(&wg, ctx, name, tracker)
 		}
 	}

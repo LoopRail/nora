@@ -29,13 +29,13 @@ func TestNewListener_RejectsUnknownNetworks(t *testing.T) {
 
 func TestNewConfirmationTracker_ByNetworkType(t *testing.T) {
 	store, pub := &fakeStore{}, &fakePub{}
-	if _, ok := NewConfirmationTracker(domain.Chain{NetworkType: domain.EVM}, store, pub).(*EVMConfirmationTracker); !ok {
+	if _, ok := NewConfirmationTracker(domain.Chain{NetworkType: domain.EVM}, store, pub, Timing{}).(*EVMConfirmationTracker); !ok {
 		t.Error("EVM chains need the EVM tracker")
 	}
-	if _, ok := NewConfirmationTracker(domain.Chain{NetworkType: domain.SVM}, store, pub).(*SVMConfirmationTracker); !ok {
+	if _, ok := NewConfirmationTracker(domain.Chain{NetworkType: domain.SVM}, store, pub, Timing{}).(*SVMConfirmationTracker); !ok {
 		t.Error("Solana chains need the SVM tracker")
 	}
-	if got := NewConfirmationTracker(domain.Chain{NetworkType: domain.Stellar}, store, pub); got != nil {
+	if got := NewConfirmationTracker(domain.Chain{NetworkType: domain.Stellar}, store, pub, Timing{}); got != nil {
 		t.Errorf("Stellar ledgers are final on close and need no tracker, got %T", got)
 	}
 }

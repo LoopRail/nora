@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	svmConfirmationInterval = 10 * time.Second
+	defaultSVMConfirmationInterval = 10 * time.Second
 	// svmDropAfter is how long an unknown signature is tolerated before the
 	// pending event is treated as dropped (never landed / forked out).
 	svmDropAfter = 5 * time.Minute
@@ -25,10 +25,11 @@ const (
 // SVMConfirmationTracker promotes pending Solana events to Confirmed once
 // their transaction is finalized, and discards ones that failed or vanished.
 type SVMConfirmationTracker struct {
-	chain domain.Chain
-	store ports.BlockStore
-	pub   ports.Publisher
-	now   func() time.Time
+	chain    domain.Chain
+	store    ports.BlockStore
+	pub      ports.Publisher
+	now      func() time.Time
+	interval time.Duration // zero means the default
 }
 
 func NewSVMConfirmationTracker(chain domain.Chain, store ports.BlockStore, pub ports.Publisher) *SVMConfirmationTracker {
@@ -39,7 +40,7 @@ func NewSVMConfirmationTracker(chain domain.Chain, store ports.BlockStore, pub p
 func (ct *SVMConfirmationTracker) Start(ctx context.Context) error {
 	client := rpc.New(ct.chain.RPC.HTTP)
 
-	ticker := time.NewTicker(svmConfirmationInterval)
+	ticker := time.NewTicker(orDefault(ct.interval, defaultSVMConfirmationInterval))
 	defer ticker.Stop()
 
 	logger.Info("svm confirmation tracker started", "event", "tracker_init", "chain_id", ct.chain.ChainID)

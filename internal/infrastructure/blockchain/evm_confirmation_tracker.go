@@ -13,15 +13,16 @@ import (
 	"github.com/LoopRail/nora/pkg/logger"
 )
 
-const confirmationInterval = 10 * time.Second
+const defaultConfirmationInterval = 10 * time.Second
 
 // EVMConfirmationTracker watches pending events and promotes them to Confirmed
 // once they reach the required number of confirmations.
 // It also detects re-orgs by comparing the stored block hash with the canonical chain.
 type EVMConfirmationTracker struct {
-	chain domain.Chain
-	store ports.BlockStore
-	pub   ports.Publisher
+	chain    domain.Chain
+	store    ports.BlockStore
+	pub      ports.Publisher
+	interval time.Duration // zero means the default
 }
 
 func NewEVMConfirmationTracker(chain domain.Chain, store ports.BlockStore, pub ports.Publisher) *EVMConfirmationTracker {
@@ -40,7 +41,7 @@ func (ct *EVMConfirmationTracker) Start(ctx context.Context) error {
 	}
 	defer client.Close()
 
-	ticker := time.NewTicker(confirmationInterval)
+	ticker := time.NewTicker(orDefault(ct.interval, defaultConfirmationInterval))
 	defer ticker.Stop()
 
 	logger.Info("confirmation tracker started", "event", "tracker_init", "chain_id", ct.chain.ChainID, "confirmations", ct.chain.Confirmations)
