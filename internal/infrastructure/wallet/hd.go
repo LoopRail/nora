@@ -74,7 +74,20 @@ func (hd *HD) deriveSVM(index uint32, networkType domain.NetworkType) (*domain.D
 	}, nil
 }
 
+// MaxIndex is the highest account index that can be derived. From 2^31 up, an
+// index would collide with the hardened range (EVM) or overflow the hardening
+// offset (Solana), silently producing a wallet outside BIP-44 / SLIP-10.
+const MaxIndex uint32 = hdkeychain.HardenedKeyStart - 1
+
+// ErrIndexOutOfRange is returned for an account index above MaxIndex.
+var ErrIndexOutOfRange = fmt.Errorf("wallet: account index must be at most %d", MaxIndex)
+
+// Derive returns the deposit wallet for an account index on a network. The same
+// mnemonic, network and index always give the same wallet.
 func (hd *HD) Derive(index uint32, networkType domain.NetworkType) (*domain.DerivedWallet, error) {
+	if index > MaxIndex {
+		return nil, fmt.Errorf("%w (got %d)", ErrIndexOutOfRange, index)
+	}
 	switch networkType {
 	case domain.EVM:
 		return hd.deriveEVM(index, networkType)

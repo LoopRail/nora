@@ -1,6 +1,7 @@
 package wallet
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/LoopRail/nora/internal/domain"
@@ -142,4 +143,64 @@ func TestHD_DeriveUnsupported(t *testing.T) {
 	if err == nil {
 		t.Error("expected error for unsupported network type")
 	}
+}
+
+func TestDerive_RejectsIndexesOutsideTheBIP44Range(t *testing.T) {
+	hd, err := NewHD("test test test test test test test test test test test junk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, network := range []domain.NetworkType{domain.EVM, domain.SVM} {
+		for _, idx := range []uint32{MaxIndex + 1, MaxIndex + 2, 1 << 31, 1<<32 - 1} {
+			if w, err := hd.Derive(idx, network); !errors.Is(err, ErrIndexOutOfRange) || w != nil {
+				t.Errorf("%s index %d: got %v, %v; want ErrIndexOutOfRange (it would be out of spec)", network, idx, w, err)
+			}
+		}
+		for _, idx := range []uint32{0, 1, MaxIndex - 1, MaxIndex} {
+			if w, err := hd.Derive(idx, network); err != nil || w == nil {
+				t.Errorf("%s index %d must be derivable: %v", network, idx, err)
+			}
+		}
+	}
+}
+
+func TestDerive_EveryIndexIsDeterministicAndUnique(t *testing.T) {
+	hd, _ := NewHD("test test test test test test test test test test test junk")
+	for _, network := range []domain.NetworkType{domain.EVM, domain.SVM} {
+		seen := map[domain.Address]uint32{}
+		for _, idx := range append(rangeU32(0, 300), 1000, 65535, 1_000_000, MaxIndex) {
+			a, err := hd.Derive(idx, network)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := hd.Derive(idx, network)
+			if a.Address != b.Address || a.PrivateKey != b.PrivateKey || a.Index != idx {
+				t.Fatalf("%s index %d is not deterministic", network, idx)
+			}
+			if other, dup := seen[a.Address]; dup {
+				t.Fatalf("%s indexes %d and %d share the address %s", network, other, idx, a.Address)
+			}
+			seen[a.Address] = idx
+		}
+	}
+}
+
+func TestDerive_DifferentMnemonicsGiveDifferentAccounts(t *testing.T) {
+	a, _ := NewHD("test test test test test test test test test test test junk")
+	b, _ := NewHD("legal winner thank year wave sausage worth useful legal winner thank yellow")
+	for _, network := range []domain.NetworkType{domain.EVM, domain.SVM} {
+		wa, _ := a.Derive(7, network)
+		wb, _ := b.Derive(7, network)
+		if wa.Address == wb.Address {
+			t.Errorf("%s: two wallets derived the same address for index 7", network)
+		}
+	}
+}
+
+func rangeU32(from, to uint32) []uint32 {
+	out := make([]uint32, 0, to-from)
+	for i := from; i < to; i++ {
+		out = append(out, i)
+	}
+	return out
 }

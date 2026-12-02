@@ -189,6 +189,9 @@ func TestHDDerivation_PinnedCurrentAddresses(t *testing.T) {
 	}{
 		{0, "0x58AA751e96778c28d7039F39564971eFE786AFfa", "F8KHS8tjS645zd7zTYo5pKLGWBrgcHBFpNS34AFLdRjq"},
 		{1, "0xb84040Ce48aaE342Ec035bf4dF144F1662B4b9D0", "8as6kNHXYR8DCb4bPvr733Lz4o5PcAkLXs3cgeKZXcjz"},
+		{2, "0xF06f37691d5F14b6CE1517ee1d68278b4d5Ac9D7", "WJASWquTwd7gboPYnKGs8u536XQ4ot8kC4Yyo4zeFJF"},
+		{1000, "0xDbaD203Cfe04aEAE7feae2E67bF8220Fd3417E06", "8mNATtbs1iRFqQAnufWR52RLcDDN7jCgGuVRgx2E5CrV"},
+		{MaxIndex, "0xb4D5F11A591856952b85EfeCB6af2f5841e47B0a", "2WwrsFK89RsBrq9Ux8TCAqXcta9FwC8taa5nMpRoXYjj"},
 	}
 	for _, p := range pins {
 		e, err := hd.Derive(p.index, domain.EVM)
