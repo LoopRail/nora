@@ -32,6 +32,14 @@ const (
 	ChainIDStellarTestnet int64 = 800_000_100
 	ChainIDStellarMainnet int64 = 800_000_101
 
+	// Stellar identifies its network by this passphrase, signed into every transaction.
+	StellarPassphraseTestnet = "Test SDF Network ; September 2015"
+	StellarPassphraseMainnet = "Public Global Stellar Network ; September 2015"
+
+	// Solana has no chain id on the wire; a cluster is identified by its genesis hash.
+	SolanaGenesisDevnet  = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"
+	SolanaGenesisMainnet = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"
+
 	// LegacyChainIDSolanaMainnet is the id Solana mainnet used before the
 	// reserved range existed; it collides with Ethereum mainnet.
 	LegacyChainIDSolanaMainnet int64 = 1

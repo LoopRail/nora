@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/base32"
 	"encoding/binary"
+	"github.com/LoopRail/nora/internal/consts"
 	"strings"
 )
 
@@ -83,4 +84,16 @@ func EncodeStellarMuxed(pub []byte, id uint64) string {
 	copy(payload, pub)
 	binary.BigEndian.PutUint64(payload[32:], id)
 	return encodeStrkey(stellarMuxedVersion, payload)
+}
+
+// StellarPassphrase returns the network passphrase a Stellar chain id must be
+// talking to, so a testnet id pointed at a mainnet Horizon (or the reverse) can be caught.
+func StellarPassphrase(chainID int64) (string, bool) {
+	switch chainID {
+	case consts.ChainIDStellarTestnet:
+		return consts.StellarPassphraseTestnet, true
+	case consts.ChainIDStellarMainnet:
+		return consts.StellarPassphraseMainnet, true
+	}
+	return "", false
 }

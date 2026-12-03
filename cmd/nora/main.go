@@ -53,6 +53,7 @@ func (a *App) NewRootCmd() *cobra.Command {
 		a.newWatchCmd(),
 		a.newWalletCmd(),
 		a.newLedgerCmd(),
+		a.newChainsCmd(),
 	)
 
 	return cmd

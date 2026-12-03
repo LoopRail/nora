@@ -302,3 +302,8 @@ func usdc(whole float64) int64 { return int64(whole * 1_000_000) }
 func ethCall(to common.Address, data []byte) ethereum.CallMsg {
 	return ethereum.CallMsg{To: &to, Data: data}
 }
+
+// bigOneUSDC18 is 1 USDC in the 18-decimal precision Arc's emitter uses.
+func bigOneUSDC18() *big.Int {
+	return new(big.Int).Mul(big.NewInt(1_000_000), big.NewInt(1_000_000_000_000))
+}

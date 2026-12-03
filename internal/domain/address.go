@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"encoding/hex"
 	"fmt"
+	"github.com/LoopRail/nora/internal/consts"
 
 	"crypto/ed25519"
 
@@ -76,4 +77,16 @@ func ValidateAddress(network NetworkType, addr string) error {
 		return fmt.Errorf("cannot validate addresses for network %q", network)
 	}
 	return nil
+}
+
+// SolanaGenesis returns the genesis hash of the Solana cluster a chain id stands
+// for, so an RPC for the wrong cluster can be caught.
+func SolanaGenesis(chainID int64) (string, bool) {
+	switch chainID {
+	case consts.ChainIDSolanaDevnet:
+		return consts.SolanaGenesisDevnet, true
+	case consts.ChainIDSolanaMainnet:
+		return consts.SolanaGenesisMainnet, true
+	}
+	return "", false
 }
