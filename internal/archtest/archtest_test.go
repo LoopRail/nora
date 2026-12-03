@@ -19,6 +19,12 @@ import (
 //	domain                  ->  consts
 //	pkg/*                   ->  other pkg only               (reusable: nothing from internal/)
 //
+// Inside cmd/nora the commands are kept independent too:
+//
+//	cmd/nora/internal/cli          ->  app, commands/*        (the only place that lists the commands)
+//	cmd/nora/internal/commands/X   ->  app                    (never another command, never cli)
+//	cmd/nora/internal/app          ->  nothing under cmd/     (commands depend on it, not the reverse)
+//
 // Adapters are independent of one another; they are only ever combined in cmd.
 // Test files are deliberately not checked (an end-to-end test may import across layers).
 
@@ -167,7 +173,13 @@ func check(graph []pkgInfo) []string {
 					bad("pkg is reusable and must not import internal/ or cmd")
 				}
 			case layerCmd:
-				// the composition root may import anything
+				// The composition root may import any internal layer, but its own packages
+				// are structured: commands are independent of one another.
+				if tl == layerCmd {
+					if why := cmdRuleViolation(from, to); why != "" {
+						bad(why)
+					}
+				}
 			}
 			if tl == layerCmd && fl != layerCmd {
 				// already reported per-layer above for most layers; make it universal
@@ -180,6 +192,39 @@ func check(graph []pkgInfo) []string {
 
 	sort.Strings(v)
 	return v
+}
+
+const (
+	cmdCommandsPrefix = "cmd/nora/internal/commands/"
+	cmdApp            = "cmd/nora/internal/app"
+	cmdCLI            = "cmd/nora/internal/cli"
+)
+
+// commandOf returns the command a package belongs to ("watch" for
+// cmd/nora/internal/commands/watch), or "" if it is not a command package.
+func commandOf(pkg string) string {
+	rest, ok := strings.CutPrefix(pkg, cmdCommandsPrefix)
+	if !ok {
+		return ""
+	}
+	name, _, _ := strings.Cut(rest, "/")
+	return name
+}
+
+// cmdRuleViolation checks one import between two packages under cmd/.
+func cmdRuleViolation(from, to string) string {
+	switch {
+	case from == cmdApp || strings.HasPrefix(from, cmdApp+"/"):
+		return "app is shared by the commands and must not depend on them or on cli"
+	case commandOf(from) != "":
+		if to == cmdCLI || strings.HasPrefix(to, cmdCLI+"/") {
+			return "a command must not import cli: cli assembles the commands, not the reverse"
+		}
+		if other := commandOf(to); other != "" && other != commandOf(from) {
+			return "commands must be independent of each other; share code through app"
+		}
+	}
+	return ""
 }
 
 // --- the real graph ---------------------------------------------------------------
@@ -303,6 +348,23 @@ func TestRulesDetectViolations(t *testing.T) {
 		{"domain reads the OS", []pkgInfo{
 			g("internal/domain", "os"),
 		}, "must not do I/O"},
+		{"a command imports another command", []pkgInfo{
+			g("cmd/nora/internal/commands/watch", "cmd/nora/internal/commands/wallet"),
+		}, "independent of each other"},
+		{"a command imports cli", []pkgInfo{
+			g("cmd/nora/internal/commands/indexer", "cmd/nora/internal/cli"),
+		}, "must not import cli"},
+		{"app imports a command", []pkgInfo{
+			g("cmd/nora/internal/app", "cmd/nora/internal/commands/chains"),
+		}, "must not depend on them"},
+		{"app imports cli", []pkgInfo{
+			g("cmd/nora/internal/app", "cmd/nora/internal/cli"),
+		}, "must not depend on them"},
+		{"a command may import app and any internal layer", []pkgInfo{
+			g("cmd/nora/internal/commands/watch", "cmd/nora/internal/app", "internal/domain", "internal/infrastructure/persistence"),
+			g("cmd/nora/internal/cli", "cmd/nora/internal/app", "cmd/nora/internal/commands/watch", "cmd/nora/internal/commands/wallet"),
+			g("cmd/nora", "cmd/nora/internal/cli"),
+		}, ""},
 		{"unclassified package", []pkgInfo{
 			g("internal/newthing", "internal/domain"),
 		}, "not assigned to a layer"},
