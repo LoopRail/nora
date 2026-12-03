@@ -8,6 +8,7 @@ import (
 	"github.com/LoopRail/nora/cmd/nora/internal/app"
 	"github.com/LoopRail/nora/cmd/nora/internal/commands/api"
 	"github.com/LoopRail/nora/cmd/nora/internal/commands/chains"
+	"github.com/LoopRail/nora/cmd/nora/internal/commands/db"
 	"github.com/LoopRail/nora/cmd/nora/internal/commands/indexer"
 	"github.com/LoopRail/nora/cmd/nora/internal/commands/ledger"
 	"github.com/LoopRail/nora/cmd/nora/internal/commands/wallet"
@@ -40,6 +41,7 @@ func New() *CLI {
 		wallet.New(a),
 		ledger.New(a),
 		chains.New(a),
+		db.New(a),
 	)
 	return &CLI{App: a, Root: root}
 }
