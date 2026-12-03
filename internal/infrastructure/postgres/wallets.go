@@ -263,6 +263,26 @@ func (s *WalletStore) RetireWallet(ctx context.Context, id string) error {
 	return err
 }
 
+func (s *WalletStore) MasterAddresses(ctx context.Context, masterID string) ([]string, error) {
+	if !isUUID(masterID) {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT address FROM wallets WHERE master_id = $1 AND status = 'active' ORDER BY derivation_index`, masterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var a string
+		if err := rows.Scan(&a); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 func (s *WalletStore) WatchAddresses(ctx context.Context, chainID int64) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `SELECT w.address FROM wallets w
 	    JOIN master_chains mc ON mc.master_id = w.master_id AND mc.chain_id = $1 AND mc.status = 'active'

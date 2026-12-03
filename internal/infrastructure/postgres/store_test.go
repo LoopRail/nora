@@ -416,3 +416,21 @@ func TestWallets_FindRetireAndWatchList(t *testing.T) {
 		t.Error("an unknown owner has no wallets")
 	}
 }
+
+func TestMasterAddresses_ActiveWalletsOfOneMasterInIndexOrder(t *testing.T) {
+	f := newFixture(t)
+	a := f.evmMaster(t, "acme", "acme", 8453)
+	b := f.evmMaster(t, "globex", "globex", 8453)
+	a0 := f.wallet(t, a.ID, "u", counting(100))
+	a1 := f.wallet(t, a.ID, "u", counting(100))
+	f.wallet(t, b.ID, "u", counting(5000))
+	f.wallets.RetireWallet(ctx, a0.ID)
+
+	got, err := f.wallets.MasterAddresses(ctx, a.ID)
+	if err != nil || fmt.Sprint(got) != fmt.Sprint([]string{a1.Address}) {
+		t.Errorf("got %v, %v; want only the active wallet of this master", got, err)
+	}
+	if none, err := f.wallets.MasterAddresses(ctx, "junk"); err != nil || len(none) != 0 {
+		t.Errorf("an unknown master has no addresses: %v, %v", none, err)
+	}
+}

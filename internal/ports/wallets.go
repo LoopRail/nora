@@ -39,7 +39,19 @@ type WalletRepository interface {
 	// RetireWallet stops a wallet being used or watched. Idempotent.
 	RetireWallet(ctx context.Context, id string) error
 
+	// MasterAddresses lists the addresses of a master's active wallets.
+	MasterAddresses(ctx context.Context, masterID string) ([]string, error)
+
 	// WatchAddresses lists the addresses to watch on a chain: every active wallet whose
 	// master is active on it. This feeds the indexer's address registry.
 	WatchAddresses(ctx context.Context, chainID int64) ([]string, error)
+}
+
+// SeedProvider gives the address deriver for a master wallet's secret. It is the only
+// thing that touches key material: the service asks for addresses and never sees the seed.
+type SeedProvider interface {
+	// Deriver loads the secret at secretRef (a vault path) and returns a function that
+	// derives addresses for the network from it. It fails if the secret is missing,
+	// unreadable, or not usable for the network. Errors never contain secret values.
+	Deriver(ctx context.Context, secretRef string, network domain.NetworkType) (AddressDeriver, error)
 }
