@@ -27,6 +27,7 @@ storage:
     database_name: ${DATABASE_NAME:-nora}
     database_user: ${DATABASE_USER:-nora}
     database_password: ${DATABASE_PASSWORD:-nora}
+    database_sslmode: ${DATABASE_SSLMODE:-disable}  # use require or stronger off a private network
   # Any Vault works: point these at yours. Authenticate with a token OR an
   # AppRole (not both). Leave both empty to use the standard VAULT_TOKEN env var.
   vault:

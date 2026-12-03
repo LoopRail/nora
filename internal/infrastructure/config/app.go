@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
@@ -114,7 +117,7 @@ type RedisConfig struct {
 }
 
 type DatabaseConfig struct {
-	DB           string `yaml:"database_db,omitempty,enum=postgres|mysql"`
+	DB           string `yaml:"database_db,omitempty,enum=postgres"` // only Postgres is supported
 	Host         string `yaml:"database_host,omitempty"`
 	Port         int    `yaml:"database_port,omitempty"`
 	ExternalAddr string `yaml:"database_external_addr,omitempty"`
@@ -122,6 +125,10 @@ type DatabaseConfig struct {
 	User         string `yaml:"database_user,omitempty"`
 	Password     string `yaml:"database_password,omitempty"`
 	DatabaseURL  string `yaml:"database_url,omitempty"`
+	// SSLMode is the libpq sslmode: disable, allow, prefer, require, verify-ca or
+	// verify-full. Defaults to "disable" (local development); use require or stronger
+	// anywhere the database is not on a private network.
+	SSLMode string `yaml:"database_sslmode,omitempty"`
 }
 
 func (rc *RedisConfig) Validate() error {
@@ -146,11 +153,34 @@ func (rc *RedisConfig) GetRedisExternalAddr() string {
 	return rc.GetRedisAddr()
 }
 
+// GetDatabaseURL returns the connection URL: database_url if it is set, otherwise one
+// built from the individual fields. Credentials are percent-encoded, so a password
+// containing @, :, / or ? cannot corrupt the URL.
 func (db *DatabaseConfig) GetDatabaseURL() string {
 	if db.DatabaseURL != "" {
 		return db.DatabaseURL
 	}
-	return fmt.Sprintf("%s://%s:%s@%s:%d/%s?sslmode=disable", db.DB, db.User, db.Password, db.Host, db.Port, db.Name)
+	sslmode := db.SSLMode
+	if sslmode == "" {
+		sslmode = "disable"
+	}
+	u := url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(db.User, db.Password),
+		Host:     net.JoinHostPort(db.Host, strconv.Itoa(db.Port)),
+		Path:     "/" + db.Name,
+		RawQuery: url.Values{"sslmode": {sslmode}}.Encode(),
+	}
+	return u.String()
+}
+
+// RedactedDatabaseURL is GetDatabaseURL with the password hidden, safe for logs and errors.
+func (db *DatabaseConfig) RedactedDatabaseURL() string {
+	u, err := url.Parse(db.GetDatabaseURL())
+	if err != nil {
+		return "<invalid database url>"
+	}
+	return u.Redacted()
 }
 
 func (db *DatabaseConfig) GetDatabaseExternalAddr() string {

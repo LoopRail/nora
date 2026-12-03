@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -207,5 +208,53 @@ func TestShippedConfigs_ExposeLedgerSettings(t *testing.T) {
 	}
 	if cfg.Ledger.Enabled || cfg.Ledger.Host != "http://localhost:5001" || cfg.Ledger.TimeoutSeconds != 30 {
 		t.Errorf("defaults = %+v", cfg.Ledger)
+	}
+}
+
+func TestGetDatabaseURL(t *testing.T) {
+	base := DatabaseConfig{Host: "db.internal", Port: 5432, Name: "nora", User: "nora", Password: "secret"}
+
+	if got := base.GetDatabaseURL(); got != "postgres://nora:secret@db.internal:5432/nora?sslmode=disable" {
+		t.Errorf("default URL = %q (an unset database_db used to produce '://...')", got)
+	}
+	ssl := base
+	ssl.SSLMode = "verify-full"
+	if got := ssl.GetDatabaseURL(); !strings.HasSuffix(got, "sslmode=verify-full") {
+		t.Errorf("sslmode ignored: %q", got)
+	}
+
+	// Credentials full of URL-hostile characters must survive a round trip.
+	hostile := base
+	hostile.User, hostile.Password = "us@er:x", `p@ss:w/rd?#%&=+ `
+	u, err := url.Parse(hostile.GetDatabaseURL())
+	if err != nil {
+		t.Fatalf("unparsable URL %q: %v", hostile.GetDatabaseURL(), err)
+	}
+	pw, _ := u.User.Password()
+	if u.User.Username() != hostile.User || pw != hostile.Password || u.Host != "db.internal:5432" || u.Path != "/nora" {
+		t.Errorf("round trip lost data: user=%q pass=%q host=%q path=%q", u.User.Username(), pw, u.Host, u.Path)
+	}
+
+	v6 := base
+	v6.Host = "::1"
+	if got := v6.GetDatabaseURL(); !strings.Contains(got, "@[::1]:5432/") {
+		t.Errorf("an IPv6 host must be bracketed: %q", got)
+	}
+
+	explicit := base
+	explicit.DatabaseURL = "postgres://x:y@elsewhere/other"
+	if explicit.GetDatabaseURL() != "postgres://x:y@elsewhere/other" {
+		t.Error("an explicit database_url must win")
+	}
+}
+
+func TestRedactedDatabaseURL(t *testing.T) {
+	db := DatabaseConfig{Host: "h", Port: 1, Name: "n", User: "u", Password: "SUPERSECRET"}
+	if got := db.RedactedDatabaseURL(); strings.Contains(got, "SUPERSECRET") || !strings.Contains(got, "h:1") {
+		t.Errorf("redacted = %q", got)
+	}
+	db.DatabaseURL = "postgres://u:SUPERSECRET@h/n"
+	if got := db.RedactedDatabaseURL(); strings.Contains(got, "SUPERSECRET") {
+		t.Errorf("redacted explicit URL = %q", got)
 	}
 }
