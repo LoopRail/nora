@@ -3,9 +3,10 @@ package blockchain
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/ethclient"
 
 	"github.com/LoopRail/nora/internal/domain"
@@ -82,8 +83,11 @@ func (ct *EVMConfirmationTracker) check(ctx context.Context, client *ethclient.C
 			continue
 		}
 
-		// Re-org check: fetch the block by number and compare hash.
-		block, err := client.BlockByNumber(ctx, new(big.Int).SetUint64(ev.BlockNum))
+		// Re-org check: ask the node which block it has at that height and compare hashes.
+		// Only the hash is needed, so don't download and decode the whole block: go-ethereum
+		// cannot decode some chains' transaction types (OP-stack deposits on Base and Celo,
+		// Arbitrum's internal txs), which made every deposit there stay pending forever.
+		blockHash, err := blockHashAt(ctx, client, ev.BlockNum)
 		if err != nil {
 			logger.Warn("re-org check failed",
 				"event", "reorg_check_error",
@@ -91,12 +95,12 @@ func (ct *EVMConfirmationTracker) check(ctx context.Context, client *ethclient.C
 			continue
 		}
 
-		if block.Hash().Hex() != ev.BlockHash {
+		if blockHash.Hex() != ev.BlockHash {
 			// Block was re-orged; drop the event.
 			logger.Warn("re-org detected",
 				"event", "reorg_detected",
 				"chain_id", ct.chain.ChainID, "tx", ev.TxHash,
-				"old_block_hash", ev.BlockHash, "new_block_hash", block.Hash().Hex())
+				"old_block_hash", ev.BlockHash, "new_block_hash", blockHash.Hex())
 			if err := ct.store.DeletePending(ctx, ct.chain.ChainID, ev.TxHash, ev.LogIndex); err != nil {
 				logger.Error("delete re-orged event failed", "event", "delete_error", "tx", ev.TxHash, "error", err)
 			}
@@ -123,4 +127,20 @@ func (ct *EVMConfirmationTracker) check(ctx context.Context, client *ethclient.C
 	}
 
 	return nil
+}
+
+// blockHashAt returns the hash the node reports for the block at height n, taken
+// verbatim from eth_getBlockByNumber without decoding transactions or recomputing
+// the hash locally (which can disagree with the chain's own on non-standard headers).
+func blockHashAt(ctx context.Context, client *ethclient.Client, n uint64) (common.Hash, error) {
+	var block struct {
+		Hash *common.Hash `json:"hash"`
+	}
+	if err := client.Client().CallContext(ctx, &block, "eth_getBlockByNumber", hexutil.EncodeUint64(n), false); err != nil {
+		return common.Hash{}, err
+	}
+	if block.Hash == nil {
+		return common.Hash{}, fmt.Errorf("node has no block %d", n)
+	}
+	return *block.Hash, nil
 }
