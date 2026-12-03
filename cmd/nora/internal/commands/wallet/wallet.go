@@ -1,4 +1,5 @@
-package main
+// Package wallet is the `nora wallet` command: inspecting the master wallet kept in Vault.
+package wallet
 
 import (
 	"context"
@@ -9,17 +10,16 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/LoopRail/nora/internal/infrastructure/wallet"
+
+	"github.com/LoopRail/nora/cmd/nora/internal/app"
 )
 
-// skipRedisAnnotation marks commands that never touch Redis, so they work on a
-// machine that can reach Vault but not the data plane.
-const skipRedisAnnotation = "nora/skip-redis"
-
-func (a *App) newWalletCmd() *cobra.Command {
+// New returns the `nora wallet` command.
+func New(a *app.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "wallet",
 		Short:       "Inspect the master wallet stored in Vault",
-		Annotations: map[string]string{skipRedisAnnotation: "true"},
+		Annotations: map[string]string{app.SkipRedisAnnotation: "true"},
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "address",
@@ -29,13 +29,13 @@ the config) and prints the pool wallet's public address. The private key is
 loaded to derive the address and is never printed or logged. Use it to check
 that Vault access and the secret's location are configured correctly.`,
 		Args: cobra.NoArgs,
-		RunE: a.runWalletAddress,
+		RunE: func(cmd *cobra.Command, args []string) error { return runAddress(a, cmd) },
 	})
 	return cmd
 }
 
 // loadMaster reads the master wallet from Vault using the loaded config.
-func (a *App) loadMaster(ctx context.Context) (*wallet.Master, error) {
+func loadMaster(ctx context.Context, a *app.App) (*wallet.Master, error) {
 	m := a.Config.Wallet.Master
 	if !m.Configured() {
 		return nil, errors.New("wallet.master.secret_path is not configured")
@@ -51,7 +51,7 @@ func (a *App) loadMaster(ctx context.Context) (*wallet.Master, error) {
 	})
 }
 
-func (a *App) runWalletAddress(cmd *cobra.Command, _ []string) error {
+func runAddress(a *app.App, cmd *cobra.Command) error {
 	// Arguments are parsed; from here on a failure is a runtime error, not a usage mistake.
 	cmd.SilenceUsage = true
 	parent := cmd.Context()
@@ -61,7 +61,7 @@ func (a *App) runWalletAddress(cmd *cobra.Command, _ []string) error {
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 
-	master, err := a.loadMaster(ctx)
+	master, err := loadMaster(ctx, a)
 	if err != nil {
 		return err
 	}

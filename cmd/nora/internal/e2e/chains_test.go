@@ -1,4 +1,4 @@
-package main
+package e2e
 
 import (
 	"encoding/json"
@@ -11,6 +11,9 @@ import (
 	"testing"
 
 	"github.com/LoopRail/nora/internal/consts"
+
+	"github.com/LoopRail/nora/cmd/nora/internal/app"
+	"github.com/LoopRail/nora/cmd/nora/internal/cli"
 )
 
 const (
@@ -198,9 +201,9 @@ storage:
 }
 
 func TestChainsCheck_NeedsNoRedisAndIsRegistered(t *testing.T) {
-	root := NewApp().NewRootCmd()
+	root := cli.New().Root
 	c, _, err := root.Find([]string{"chains", "check"})
-	if err != nil || c.Name() != "check" || !skipsRedis(c) {
+	if err != nil || c.Name() != "check" || !app.SkipsRedis(c) {
 		t.Errorf("chains check must be registered and skip Redis: %v", err)
 	}
 }

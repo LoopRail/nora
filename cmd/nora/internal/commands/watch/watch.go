@@ -1,4 +1,5 @@
-package main
+// Package watch is the `nora watch` command: managing the addresses the indexer watches.
+package watch
 
 import (
 	"context"
@@ -8,9 +9,12 @@ import (
 	"github.com/LoopRail/nora/internal/domain"
 	"github.com/LoopRail/nora/internal/infrastructure/persistence"
 	"github.com/spf13/cobra"
+
+	"github.com/LoopRail/nora/cmd/nora/internal/app"
 )
 
-func (a *App) newWatchCmd() *cobra.Command {
+// New returns the `nora watch` command.
+func New(a *app.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "watch",
 		Short: "Manage watched addresses",
@@ -20,21 +24,21 @@ func (a *App) newWatchCmd() *cobra.Command {
 		Use:   "add [chain_id] [address]",
 		Short: "Add a wallet address to watch",
 		Args:  cobra.ExactArgs(2),
-		RunE:  a.runWatchAdd,
+		RunE:  func(cmd *cobra.Command, args []string) error { return runAdd(a, cmd, args) },
 	}
 
 	listCmd := &cobra.Command{
 		Use:   "list [chain_id]",
 		Short: "List watched addresses for a chain",
 		Args:  cobra.ExactArgs(1),
-		RunE:  a.runWatchList,
+		RunE:  func(cmd *cobra.Command, args []string) error { return runList(a, cmd, args) },
 	}
 
 	rmCmd := &cobra.Command{
 		Use:   "rm [chain_id] [address]",
 		Short: "Remove a watched address",
 		Args:  cobra.ExactArgs(2),
-		RunE:  a.runWatchRemove,
+		RunE:  func(cmd *cobra.Command, args []string) error { return runRemove(a, cmd, args) },
 	}
 
 	cmd.AddCommand(addCmd, listCmd, rmCmd)
@@ -44,7 +48,7 @@ func (a *App) newWatchCmd() *cobra.Command {
 // resolveWatchTarget parses the chain id argument and finds the chain in the
 // config, so an unknown id is reported instead of silently creating a watch
 // list no listener will ever read.
-func (a *App) resolveWatchTarget(arg string) (domain.Chain, error) {
+func resolveTarget(a *app.App, arg string) (domain.Chain, error) {
 	var chainID int64
 	if _, err := fmt.Sscanf(arg, "%d", &chainID); err != nil || fmt.Sprint(chainID) != arg {
 		return domain.Chain{}, fmt.Errorf("invalid chain_id %q: expected a number", arg)
@@ -56,9 +60,9 @@ func (a *App) resolveWatchTarget(arg string) (domain.Chain, error) {
 	return chain, nil
 }
 
-func (a *App) runWatchAdd(cmd *cobra.Command, args []string) error {
+func runAdd(a *app.App, cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
-	chain, err := a.resolveWatchTarget(args[0])
+	chain, err := resolveTarget(a, args[0])
 	if err != nil {
 		return err
 	}
@@ -67,7 +71,7 @@ func (a *App) runWatchAdd(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("chain %d (%s): %w", chain.ChainID, chain.Name, err)
 	}
 
-	registry := persistence.NewRedisAddressStore(a.redisClient)
+	registry := persistence.NewRedisAddressStore(a.Redis)
 	if err := registry.AddAddress(context.Background(), chain.ChainID, addr); err != nil {
 		return fmt.Errorf("add address: %w", err)
 	}
@@ -75,14 +79,14 @@ func (a *App) runWatchAdd(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func (a *App) runWatchList(cmd *cobra.Command, args []string) error {
+func runList(a *app.App, cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
-	chain, err := a.resolveWatchTarget(args[0])
+	chain, err := resolveTarget(a, args[0])
 	if err != nil {
 		return err
 	}
 
-	registry := persistence.NewRedisAddressStore(a.redisClient)
+	registry := persistence.NewRedisAddressStore(a.Redis)
 	addrs, err := registry.ListAddresses(context.Background(), chain.ChainID)
 	if err != nil {
 		return fmt.Errorf("list addresses: %w", err)
@@ -101,15 +105,15 @@ func (a *App) runWatchList(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func (a *App) runWatchRemove(cmd *cobra.Command, args []string) error {
+func runRemove(a *app.App, cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
-	chain, err := a.resolveWatchTarget(args[0])
+	chain, err := resolveTarget(a, args[0])
 	if err != nil {
 		return err
 	}
 	addr := args[1]
 
-	registry := persistence.NewRedisAddressStore(a.redisClient)
+	registry := persistence.NewRedisAddressStore(a.Redis)
 	if err := registry.RemoveAddress(context.Background(), chain.ChainID, addr); err != nil {
 		return fmt.Errorf("remove address: %w", err)
 	}

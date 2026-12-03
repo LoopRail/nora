@@ -1,4 +1,4 @@
-package main
+package e2e
 
 import (
 	"encoding/json"
@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/LoopRail/nora/cmd/nora/internal/app"
+	"github.com/LoopRail/nora/cmd/nora/internal/cli"
 )
 
 type blnkStub struct {
@@ -156,12 +159,12 @@ func TestLedgerCheck_Failures(t *testing.T) {
 }
 
 func TestLedgerCommandRegisteredAndSkipsRedis(t *testing.T) {
-	root := NewApp().NewRootCmd()
+	root := cli.New().Root
 	c, _, err := root.Find([]string{"ledger", "check"})
 	if err != nil || c.Name() != "check" {
 		t.Fatalf("ledger check not registered: %v", err)
 	}
-	if !skipsRedis(c) {
+	if !app.SkipsRedis(c) {
 		t.Error("ledger subcommands must not require Redis")
 	}
 }

@@ -1,4 +1,5 @@
-package main
+// Package chains is the `nora chains` command: verifying configured chains against their live networks.
+package chains
 
 import (
 	"context"
@@ -12,13 +13,16 @@ import (
 	"github.com/LoopRail/nora/internal/domain"
 	"github.com/LoopRail/nora/internal/infrastructure/blockchain"
 	"github.com/LoopRail/nora/internal/ports"
+
+	"github.com/LoopRail/nora/cmd/nora/internal/app"
 )
 
-func (a *App) newChainsCmd() *cobra.Command {
+// New returns the `nora chains` command.
+func New(a *app.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "chains",
 		Short:       "Inspect the configured chains",
-		Annotations: map[string]string{skipRedisAnnotation: "true"},
+		Annotations: map[string]string{app.SkipRedisAnnotation: "true"},
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "check [chain...]",
@@ -30,7 +34,7 @@ Stellar passphrase), each token exists there with the configured number of decim
 
 Prints one line per check and exits non-zero if any fail. Warnings (no WebSocket, a
 quiet network) do not fail the run. Needs no Redis. RPC URLs are never printed.`,
-		RunE: a.runChainsCheck,
+		RunE: func(cmd *cobra.Command, names []string) error { return runCheck(a, cmd, names) },
 	})
 	return cmd
 }
@@ -42,7 +46,7 @@ type chainResult struct {
 	err    error
 }
 
-func (a *App) runChainsCheck(cmd *cobra.Command, names []string) error {
+func runCheck(a *app.App, cmd *cobra.Command, names []string) error {
 	cmd.SilenceUsage = true
 	out := cmd.OutOrStdout()
 

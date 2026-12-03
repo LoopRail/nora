@@ -1,4 +1,4 @@
-package main
+package e2e
 
 import (
 	"context"
@@ -16,6 +16,8 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gagliardetto/solana-go"
+
+	"github.com/LoopRail/nora/cmd/nora/internal/cli"
 )
 
 const (
@@ -198,8 +200,8 @@ storage:
 // cancels it and waits for a clean exit.
 func (e *e2eEnv) run(t *testing.T, args ...string) (stop func() error) {
 	t.Helper()
-	app := NewApp()
-	root := app.NewRootCmd()
+	c := cli.New()
+	root := c.Root
 	root.SilenceUsage, root.SilenceErrors = true, true
 	root.SetArgs(append(args, "-c", e.configPath))
 
@@ -207,7 +209,7 @@ func (e *e2eEnv) run(t *testing.T, args ...string) (stop func() error) {
 	done := make(chan error, 1)
 	go func() {
 		err := root.ExecuteContext(ctx)
-		app.Close()
+		c.Close()
 		done <- err
 	}()
 	return func() error {
@@ -328,8 +330,8 @@ func TestE2E_FailsFastWhenRedisIsUnavailable(t *testing.T) {
 	e := newE2EEnv(t)
 	e.redis.Close()
 
-	app := NewApp()
-	root := app.NewRootCmd()
+	c := cli.New()
+	root := c.Root
 	root.SilenceUsage, root.SilenceErrors = true, true
 	root.SetArgs([]string{"indexer", "-c", e.configPath})
 
@@ -346,7 +348,7 @@ func TestE2E_FailsFastWhenRedisIsUnavailable(t *testing.T) {
 }
 
 func TestE2E_MissingConfigFileIsReported(t *testing.T) {
-	root := NewApp().NewRootCmd()
+	root := cli.New().Root
 	root.SilenceUsage, root.SilenceErrors = true, true
 	root.SetArgs([]string{"indexer", "-c", filepath.Join(t.TempDir(), "nope.yaml")})
 	if err := root.ExecuteContext(context.Background()); err == nil || !strings.Contains(err.Error(), "not found") {
@@ -355,7 +357,7 @@ func TestE2E_MissingConfigFileIsReported(t *testing.T) {
 }
 
 func TestRootCmd_RegistersCommandsAndFlags(t *testing.T) {
-	root := NewApp().NewRootCmd()
+	root := cli.New().Root
 	for _, name := range []string{"indexer", "api", "watch"} {
 		if c, _, err := root.Find([]string{name}); err != nil || c.Name() != name {
 			t.Errorf("command %q not registered: %v", name, err)
@@ -408,7 +410,7 @@ func TestE2E_InvalidChainRegistryIsRejectedAtStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	root := NewApp().NewRootCmd()
+	root := cli.New().Root
 	root.SilenceUsage, root.SilenceErrors = true, true
 	root.SetArgs([]string{"indexer", "-c", e.configPath})
 	if err := root.ExecuteContext(context.Background()); err == nil || !strings.Contains(err.Error(), "reserved range") {

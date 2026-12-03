@@ -1,4 +1,5 @@
-package main
+// Package ledger is the `nora ledger` command: inspecting the internal Blnk ledger.
+package ledger
 
 import (
 	"context"
@@ -9,13 +10,16 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/LoopRail/nora/pkg/blnk"
+
+	"github.com/LoopRail/nora/cmd/nora/internal/app"
 )
 
-func (a *App) newLedgerCmd() *cobra.Command {
+// New returns the `nora ledger` command.
+func New(a *app.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:         "ledger",
 		Short:       "Inspect the internal Blnk ledger",
-		Annotations: map[string]string{skipRedisAnnotation: "true"},
+		Annotations: map[string]string{app.SkipRedisAnnotation: "true"},
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "check",
@@ -24,12 +28,12 @@ func (a *App) newLedgerCmd() *cobra.Command {
 is accepted, and that ledger.customer_ledger_id exists. Needs no Redis. Prints one
 line per check on stdout (logs go to stderr) and exits non-zero on the first failure.`,
 		Args: cobra.NoArgs,
-		RunE: a.runLedgerCheck,
+		RunE: func(cmd *cobra.Command, args []string) error { return runCheck(a, cmd) },
 	})
 	return cmd
 }
 
-func (a *App) runLedgerCheck(cmd *cobra.Command, _ []string) error {
+func runCheck(a *app.App, cmd *cobra.Command) error {
 	cmd.SilenceUsage = true
 	out := cmd.OutOrStdout()
 

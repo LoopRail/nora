@@ -1,4 +1,4 @@
-package main
+package e2e
 
 import (
 	"bytes"
@@ -109,7 +109,7 @@ func shippedChains(t *testing.T, name string) map[string]domain.Chain {
 	t.Helper()
 	switch name {
 	case "testnet": // via the dev config, which also reads config/.env.dev for the Solana key
-		cfg, err := config.LoadConfig(filepath.Join("..", "..", "config", "config.dev.yaml"))
+		cfg, err := config.LoadConfig(filepath.Join("..", "..", "..", "..", "config", "config.dev.yaml"))
 		if err != nil {
 			t.Skipf("cannot load the dev config (a HELIUS_API_KEY is needed for Solana devnet): %v", err)
 		}
@@ -118,7 +118,7 @@ func shippedChains(t *testing.T, name string) map[string]domain.Chain {
 		if os.Getenv("HELIUS_API_KEY") == "" { // only Solana's entry needs it; EVM/Stellar tests don't use it
 			t.Setenv("HELIUS_API_KEY", "unused-in-this-test")
 		}
-		cfg, err := config.LoadChains(filepath.Join("..", "..", "config", "mainnet.yaml"))
+		cfg, err := config.LoadChains(filepath.Join("..", "..", "..", "..", "config", "mainnet.yaml"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -143,7 +143,7 @@ func TestLive_ShippedChainsVerifyAgainstTheirRealNetworks(t *testing.T) {
 	liveOnly(t)
 	sets := map[string]map[string]domain.Chain{"testnet": shippedChains(t, "testnet")}
 	if os.Getenv("HELIUS_API_KEY") != "" {
-		cfg, err := config.LoadConfig(filepath.Join("..", "..", "config", "config.prod.yaml"))
+		cfg, err := config.LoadConfig(filepath.Join("..", "..", "..", "..", "config", "config.prod.yaml"))
 		if err != nil {
 			t.Fatal(err)
 		}

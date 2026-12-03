@@ -1,4 +1,4 @@
-package main
+package e2e
 
 import (
 	"bytes"
@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/LoopRail/nora/cmd/nora/internal/app"
+	"github.com/LoopRail/nora/cmd/nora/internal/cli"
 )
 
 const (
@@ -67,7 +70,7 @@ storage:
 
 func runWallet(t *testing.T, cfgPath string, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
-	root := NewApp().NewRootCmd()
+	root := cli.New().Root
 	root.SilenceUsage, root.SilenceErrors = true, true
 	var out, errb bytes.Buffer
 	root.SetOut(&out)
@@ -174,16 +177,16 @@ func TestWalletAddress_WrongVaultTokenIsAPermissionErrorNotALeak(t *testing.T) {
 }
 
 func TestWalletCommandRegisteredAndSkipsRedis(t *testing.T) {
-	root := NewApp().NewRootCmd()
+	root := cli.New().Root
 	c, _, err := root.Find([]string{"wallet", "address"})
 	if err != nil || c.Name() != "address" {
 		t.Fatalf("wallet address not registered: %v", err)
 	}
-	if !skipsRedis(c) {
+	if !app.SkipsRedis(c) {
 		t.Error("wallet subcommands must not require Redis")
 	}
 	idx, _, _ := root.Find([]string{"indexer"})
-	if skipsRedis(idx) {
+	if app.SkipsRedis(idx) {
 		t.Error("indexer must still require Redis")
 	}
 }

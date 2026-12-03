@@ -1,4 +1,4 @@
-package main
+package e2e
 
 import (
 	"bytes"
@@ -34,7 +34,7 @@ import (
 //
 // The contracts live in testdata/contracts. To rebuild the committed .bin/.abi:
 //
-//	cd cmd/nora/testdata/contracts && solc --bin --abi --optimize --overwrite -o . TestToken.sol Emitter.sol
+//	cd cmd/nora/internal/e2e/testdata/contracts && solc --bin --abi --optimize --overwrite -o . TestToken.sol Emitter.sol
 
 //go:embed testdata/contracts/TestToken.bin
 var testTokenBin string

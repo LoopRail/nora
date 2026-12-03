@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 	"github.com/LoopRail/nora/pkg/vault/infisical"
 )
 
-// bootstrapSecrets loads secrets from Infisical into the process environment
+// BootstrapSecrets loads secrets from Infisical into the process environment
 // BEFORE the config file is read, so `${VAR}` substitution in the YAML sees
 // them. Its settings therefore come from the environment (INFISICAL_*, see
 // infisical.ConfigFromEnv) or the --infisical flag, not from the config file.
@@ -22,9 +22,9 @@ import (
 // missing secrets. Existing environment variables win unless
 // INFISICAL_OVERRIDE_ENV is set. The bootstrap credentials are removed from the
 // environment as soon as they have been used.
-func (a *App) bootstrapSecrets(cmd *cobra.Command) error {
+func (a *App) BootstrapSecrets(cmd *cobra.Command) error {
 	cfg := infisical.ConfigFromEnv(os.LookupEnv)
-	if a.useInfisical {
+	if a.UseInfisical {
 		cfg.Enabled = true
 	}
 	if !cfg.Enabled {
