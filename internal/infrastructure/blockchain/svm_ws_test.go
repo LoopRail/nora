@@ -289,3 +289,24 @@ func TestSVMStart_PollModeWithoutWSS(t *testing.T) {
 		t.Fatal("poll loop did not stop")
 	}
 }
+
+// With the WebSocket dead, deposits must still be found by scanning over HTTP.
+func TestSVMStart_ScansOverHTTPWhileTheWebSocketIsDown(t *testing.T) {
+	fastSVMTimers(t)
+	f := newSVMFixture(t)
+	f.serveSignatures(sigEntry(testSig(1), 950, "confirmed"))
+	f.mock.handle("getTransaction", func([]json.RawMessage) (any, error) { return depositTx(950, f.ata.String()), nil })
+	f.l.chain.RPC.WSS = "ws://127.0.0.1:1" // nothing listens here
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- f.l.Start(ctx) }()
+
+	waitFor(t, "a deposit found over HTTP", func() bool { return f.pub.count() == 1 })
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Start did not return after cancel")
+	}
+}

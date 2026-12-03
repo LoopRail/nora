@@ -177,20 +177,47 @@ func (s *SVMListener) startWSWithReconnect(ctx context.Context, wsRPC string) er
 			backoff = wsInitialBackoff
 		}
 
-		logger.Warn("svm: ws disconnected, reconnecting", "event", "ws_disconnect", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "error", err)
+		reason := scrub(err.Error(), s.chain) // dial errors can echo the URL, and with it an API key
+		logger.Warn("svm: ws disconnected, reconnecting", "event", "ws_disconnect", "chain", s.chain.Name, "chain_id", s.chain.ChainID, "error", reason)
 
 		if s.status != nil {
-			s.status.SetError(s.chain.ChainID, fmt.Sprintf("ws disconnected: %v", err))
+			s.status.SetError(s.chain.ChainID, "ws disconnected: "+reason)
 		}
 
-		select {
-		case <-ctx.Done():
+		// A dead WebSocket must cost latency, not correctness: keep scanning over HTTP
+		// while waiting to reconnect.
+		if !s.scanWhileWaiting(ctx, backoff) {
 			return nil
-		case <-time.After(backoff):
 		}
 		backoff *= 2
 		if backoff > maxBackoff {
 			backoff = maxBackoff
+		}
+	}
+}
+
+// scanWhileWaiting keeps scanning signatures over HTTP for d (the reconnect
+// backoff). It reports false if ctx ended first.
+func (s *SVMListener) scanWhileWaiting(ctx context.Context, d time.Duration) bool {
+	client := rpc.New(s.chain.RPC.HTTP)
+	wait := time.NewTimer(d)
+	defer wait.Stop()
+	tick := time.NewTicker(svmCatchUpInterval)
+	defer tick.Stop()
+
+	scan := func() {
+		s.scan(ctx, client)
+		s.flushIfDirty(ctx)
+	}
+	scan()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-wait.C:
+			return true
+		case <-tick.C:
+			scan()
 		}
 	}
 }

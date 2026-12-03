@@ -141,3 +141,27 @@ func TestRealChain_ReorgedDepositIsDroppedAndNeverConfirmed(t *testing.T) {
 		s.ix.waitEvent("the deposit after the re-org, confirmed", isTx(real.TxHash, domain.Confirmed))
 	})
 }
+
+// Providers' WebSocket endpoints go down, or never worked (Base's and Arbitrum's
+// public RPCs do not serve JSON-RPC WebSockets at all). The HTTP endpoint is
+// enough to find every deposit, so the indexer must keep indexing by polling
+// while it retries the WebSocket, instead of sitting idle.
+func TestRealChain_DepositsAreFoundWhileTheWebSocketIsDown(t *testing.T) {
+	d := newDevChain(t)
+	tk := d.deployToken()
+	ix := newIndexer(t, d, usdcToken(tk.Addr), modeWS, 3)
+	ix.chain.RPC.WSS = "ws://127.0.0.1:1" // nothing listens here: the WebSocket is down
+
+	payer, alice := devKeys[1], addrOf(devKeys[2])
+	tk.mint(addrOf(payer), usdc(100))
+	ix.watch(alice.Hex())
+	ix.startAndWaitReady()
+
+	rcpt := tk.transfer(payer, alice, usdc(8))
+	ev := ix.waitEvent("a deposit found by polling while the WebSocket is down", isTx(rcpt.TxHash, domain.Pending))
+	if ev.To != lower(alice) || ev.Amount.Int64() != usdc(8) {
+		t.Errorf("event = %+v", ev)
+	}
+	d.mine(2)
+	ix.waitEvent("and confirmed", isTx(rcpt.TxHash, domain.Confirmed))
+}

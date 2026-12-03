@@ -162,20 +162,47 @@ func (e *EVMListener) startWSWithReconnect(ctx context.Context) error {
 			backoff = wsInitialBackoff
 		}
 
-		logger.Warn("evm: ws disconnected, reconnecting", "event", "ws_disconnect", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "error", err)
+		reason := scrub(err.Error(), e.chain) // dial errors can echo the URL, and with it an API key
+		logger.Warn("evm: ws disconnected, reconnecting", "event", "ws_disconnect", "chain", e.chain.Name, "chain_id", e.chain.ChainID, "error", reason)
 
 		if e.status != nil {
-			e.status.SetError(e.chain.ChainID, fmt.Sprintf("ws disconnected: %v", err))
+			e.status.SetError(e.chain.ChainID, "ws disconnected: "+reason)
 		}
 
-		select {
-		case <-ctx.Done():
+		// A dead WebSocket must cost latency, not correctness: keep indexing over HTTP
+		// while waiting to reconnect. (Some public RPCs, e.g. Base and Arbitrum, never
+		// served WebSockets at all.)
+		if !e.pollWhileWaiting(ctx, httpClient, backoff) {
 			return nil
-		case <-time.After(backoff):
 		}
 		backoff *= 2
 		if backoff > maxBackoff {
 			backoff = maxBackoff
+		}
+	}
+}
+
+// pollWhileWaiting keeps the indexer scanning over HTTP for d (the reconnect
+// backoff). It reports false if ctx ended first.
+func (e *EVMListener) pollWhileWaiting(ctx context.Context, client *ethclient.Client, d time.Duration) bool {
+	wait := time.NewTimer(d)
+	defer wait.Stop()
+	tick := time.NewTicker(orDefault(e.pollInterval, consts.EVMPollInterval))
+	defer tick.Stop()
+
+	scan := func() {
+		e.gapFillTick(ctx, client)
+		e.flushIfDirty(ctx)
+	}
+	scan()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-wait.C:
+			return true
+		case <-tick.C:
+			scan()
 		}
 	}
 }
