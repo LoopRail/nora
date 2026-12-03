@@ -2,6 +2,8 @@ package indexer
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"math/big"
 	"sync"
 	"testing"
@@ -18,7 +20,7 @@ func TestEventProcessor_DrainsBufferedEventsAfterClose(t *testing.T) {
 	}
 
 	var wg sync.WaitGroup
-	startEventProcessor(&wg, pub)
+	startEventProcessor(&wg, context.Background(), pub, nil)
 	pub.Close()
 
 	done := make(chan struct{})
@@ -38,7 +40,7 @@ func TestEventProcessor_DrainsBufferedEventsAfterClose(t *testing.T) {
 func TestShutdownOrder_NoSendOnClosedChannel(t *testing.T) {
 	pub := pubsub.NewChannelPublisher(1000)
 	var producers, processor sync.WaitGroup
-	startEventProcessor(&processor, pub)
+	startEventProcessor(&processor, context.Background(), pub, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	for i := 0; i < 8; i++ {
@@ -82,3 +84,58 @@ func TestConfirmationTrackerStarter_RunsAndStops(t *testing.T) {
 type trackerFunc func(context.Context) error
 
 func (f trackerFunc) Start(ctx context.Context) error { return f(ctx) }
+
+type recordingHandler struct {
+	mu   sync.Mutex
+	seen []string
+	fail map[string]error
+	ctxs []context.Context
+}
+
+func (h *recordingHandler) Handle(ctx context.Context, ev domain.TransferEvent) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.seen = append(h.seen, ev.TxHash)
+	h.ctxs = append(h.ctxs, ctx)
+	return h.fail[ev.TxHash]
+}
+
+func TestEventProcessor_StoresEveryEventInOrder_EvenWhenOneFails(t *testing.T) {
+	pub := pubsub.NewChannelPublisher(10)
+	for _, h := range []string{"0x1", "0x2", "0x3", "0x4"} {
+		_ = pub.Publish(context.Background(), domain.TransferEvent{TxHash: h, Amount: big.NewInt(1)})
+	}
+	handler := &recordingHandler{fail: map[string]error{"0x2": errors.New("cannot be stored")}}
+
+	var wg sync.WaitGroup
+	startEventProcessor(&wg, context.Background(), pub, handler)
+	pub.Close()
+	wg.Wait()
+
+	if fmt.Sprint(handler.seen) != "[0x1 0x2 0x3 0x4]" {
+		t.Errorf("handled %v; a failure on one event must not stop the ones after it", handler.seen)
+	}
+}
+
+func TestEventProcessor_KeepsStoringWhatWasAlreadyReceivedAfterShutdown(t *testing.T) {
+	pub := pubsub.NewChannelPublisher(10)
+	for _, h := range []string{"0xa", "0xb"} {
+		_ = pub.Publish(context.Background(), domain.TransferEvent{TxHash: h, Amount: big.NewInt(1)})
+	}
+	handler := &recordingHandler{}
+	drain := context.Background() // the drain context is not the signal context
+
+	var wg sync.WaitGroup
+	startEventProcessor(&wg, drain, pub, handler)
+	pub.Close()
+	wg.Wait()
+
+	if len(handler.seen) != 2 {
+		t.Errorf("handled %v; events received before shutdown must still be stored", handler.seen)
+	}
+	for _, c := range handler.ctxs {
+		if c.Err() != nil {
+			t.Error("the handler must get a live context while draining")
+		}
+	}
+}

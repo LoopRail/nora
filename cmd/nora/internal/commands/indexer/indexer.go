@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -36,6 +37,9 @@ func New(a *app.App) *cobra.Command {
 	cmd.Flags().BoolVar(&a.IndexerReset, "reset", false, "clear all chain state and re-index from scratch")
 	return cmd
 }
+
+// drainTimeout is how long storing already-received events may continue after shutdown starts.
+const drainTimeout = 30 * time.Second
 
 func run(a *app.App, cmd *cobra.Command) {
 	// Honour a caller-supplied context (ExecuteContext) so the command can be
@@ -72,12 +76,45 @@ func run(a *app.App, cmd *cobra.Command) {
 		resetState(ctx, store, chains)
 	}
 
+	st, err := openStorage(ctx, a, chains, registry)
+	if err != nil {
+		logger.Error("refusing to start", "error", err)
+		return
+	}
+	var handler eventHandler
+	if st != nil {
+		defer st.close()
+		handler = st.recorder
+	}
+
 	// Producers publish events and a processor drains them. They use separate wait
 	// groups so the channel is closed only after every producer has stopped.
 	var wg, processorWG sync.WaitGroup
 
+	// The processor outlives ctx: after a shutdown signal it still stores the events
+	// already received, but only for drainTimeout, so a dead database cannot hold the
+	// process up forever.
+	procCtx, cancelProc := context.WithCancel(context.Background())
+	defer cancelProc()
+	go func() {
+		select {
+		case <-ctx.Done():
+			select {
+			case <-time.After(drainTimeout):
+				cancelProc()
+			case <-procCtx.Done():
+			}
+		case <-procCtx.Done():
+		}
+	}()
+
+	if st != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); st.syncer.Run(ctx, watchSyncInterval) }()
+	}
+
 	startHealthServer(&wg, ctx, a.Config.Indexer.HealthAddr, store, status, a.Config.Env.Network, a.Config.Env.Environment)
-	startEventProcessor(&processorWG, pub)
+	startEventProcessor(&processorWG, procCtx, pub, handler)
 
 	deps := blockchain.Deps{Watched: registry, Publisher: pub, Store: store, Status: status}
 	for name, chain := range chains {

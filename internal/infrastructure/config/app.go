@@ -76,6 +76,11 @@ type IndexerConfig struct {
 	HealthAddr string `yaml:"health_addr,required"`
 	LogLevel   string `yaml:"log_level,required,enum=debug|info|warn|error"`
 	LogJSON    bool   `yaml:"log_json"`
+	// StoreTransfers makes the indexer record every transfer in Postgres and watch the
+	// wallets stored there. Turn it on wherever deposits matter (staging, production):
+	// with it on, the indexer refuses to start if the database is unreachable or behind,
+	// rather than run and skip storing deposits. Off, transfers are only logged.
+	StoreTransfers bool `yaml:"store_transfers"`
 }
 
 type SentryConfig struct {

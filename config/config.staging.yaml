@@ -12,6 +12,7 @@ indexer:
   health_addr: ${INDEXER_HEALTH_ADDR:-:9090}
   log_level: ${INDEXER_LOG_LEVEL:-info}
   log_json: ${INDEXER_LOG_JSON:-true}
+  store_transfers: ${INDEXER_STORE_TRANSFERS:-true}  # record transfers in Postgres; refuses to start if it cannot
 
 storage:
   redis:

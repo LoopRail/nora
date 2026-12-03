@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -256,5 +257,23 @@ func TestRedactedDatabaseURL(t *testing.T) {
 	db.DatabaseURL = "postgres://u:SUPERSECRET@h/n"
 	if got := db.RedactedDatabaseURL(); strings.Contains(got, "SUPERSECRET") {
 		t.Errorf("redacted explicit URL = %q", got)
+	}
+}
+
+func TestStoreTransfers_OnInStagingAndProdOffInDevAndWhenOmitted(t *testing.T) {
+	_, file, _, _ := runtime.Caller(0)
+	configDir := filepath.Join(filepath.Dir(file), "..", "..", "..", "config")
+	for name, want := range map[string]bool{"config.dev.yaml": false, "config.staging.yaml": true, "config.prod.yaml": true} {
+		cfg, err := LoadConfig(filepath.Join(configDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Indexer.StoreTransfers != want {
+			t.Errorf("%s: store_transfers = %v, want %v (production must not skip storing deposits by default)", name, cfg.Indexer.StoreTransfers, want)
+		}
+	}
+	var ic IndexerConfig
+	if ic.StoreTransfers {
+		t.Error("omitted must mean off, so existing configs behave as before")
 	}
 }

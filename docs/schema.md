@@ -127,3 +127,17 @@ The mapping from domain errors lives in `internal/infrastructure/http/apierror.g
 Only errors this service defines show their text. Anything else (a database or vault failure, a
 panic) returns a generic message and is logged in full, because its text can name hosts, tables
 or secrets. A test fails if a new domain error has no mapping.
+
+## The indexer stores what it sees
+
+With `indexer.store_transfers: true` (the default in staging and production; off in dev), `nora indexer`
+records every transfer in Postgres through `TransferRecorder`:
+
+- The token symbol comes from the chain's configured tokens. An address that is not one of our wallets
+  is skipped quietly (`nora watch` can add such addresses). A transfer on a chain the wallet's master is
+  not active on, or one that disagrees with what is stored, is reported as an error and not retried.
+- Any other failure (the database is down) is retried with backoff, so a short outage loses nothing.
+- At shutdown the processor keeps storing already-received events for up to 30 seconds.
+- At start-up and every 5 minutes the registry is topped up from the wallets in the database.
+- With it on, the indexer refuses to start if the database is unreachable or has pending migrations
+  (run `nora db migrate`). With it off, transfers are only logged, as before.

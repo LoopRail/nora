@@ -64,9 +64,11 @@ type indexer struct {
 	timing  blockchain.Timing
 	timeout time.Duration
 
-	mu     sync.Mutex
-	events []domain.TransferEvent
-	drain  sync.WaitGroup
+	mu       sync.Mutex
+	events   []domain.TransferEvent
+	sink     eventSink // optional: stores each event, as `nora indexer` does
+	sinkErrs []error
+	drain    sync.WaitGroup
 
 	cancel  context.CancelFunc
 	running sync.WaitGroup
@@ -108,7 +110,15 @@ func newIndexerOnChain(t *testing.T, chain domain.Chain) *indexer {
 		for ev := range ix.pub.C() {
 			ix.mu.Lock()
 			ix.events = append(ix.events, ev)
+			sink := ix.sink
 			ix.mu.Unlock()
+			if sink != nil {
+				if err := sink.Handle(context.Background(), ev); err != nil {
+					ix.mu.Lock()
+					ix.sinkErrs = append(ix.sinkErrs, err)
+					ix.mu.Unlock()
+				}
+			}
 		}
 	}()
 	t.Cleanup(func() {
@@ -117,6 +127,25 @@ func newIndexerOnChain(t *testing.T, chain domain.Chain) *indexer {
 		ix.drain.Wait()
 	})
 	return ix
+}
+
+// eventSink stores events; *application.TransferRecorder is the real one.
+type eventSink interface {
+	Handle(ctx context.Context, ev domain.TransferEvent) error
+}
+
+// handle makes the indexer store every event it reports, like the real command. Call it
+// before start.
+func (ix *indexer) handle(s eventSink) {
+	ix.mu.Lock()
+	ix.sink = s
+	ix.mu.Unlock()
+}
+
+func (ix *indexer) sinkErrors() []error {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	return append([]error(nil), ix.sinkErrs...)
 }
 
 func usdcToken(addr common.Address) []domain.Token {
