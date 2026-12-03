@@ -299,6 +299,7 @@ func (s *TransferStore) creditOne(ctx context.Context, credit ports.CreditFunc) 
 
 	t, err := scanTransfer(tx.QueryRow(ctx, `SELECT `+transferCols+` FROM transfers
 	    WHERE status = 'confirmed' AND direction = 'incoming' AND credited_at IS NULL
+	      AND EXISTS (SELECT 1 FROM wallet_ledger_balances b WHERE b.wallet_id = transfers.wallet_id AND b.currency = transfers.symbol)
 	    ORDER BY confirmed_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil

@@ -28,7 +28,12 @@ func evt(chain int64, tx string, log uint, to string, amount int64, status domai
 func transferFixture(t *testing.T) (fixture, domain.MasterWallet, domain.Wallet) {
 	f := newFixture(t)
 	m := f.evmMaster(t, "acme", "acme", 8453, 42220)
-	return f, m, f.wallet(t, m.ID, "user-1", counting(100))
+	w := f.wallet(t, m.ID, "user-1", counting(100))
+	// Deposits are only credited to a wallet that has a ledger balance.
+	if err := f.wallets.SetLedgerBalance(ctx, w.ID, "USDC", "bln_"+w.ID); err != nil {
+		t.Fatal(err)
+	}
+	return f, m, w
 }
 
 func TestRecord_CreatesOnceAndIsIdempotent(t *testing.T) {

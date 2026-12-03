@@ -42,6 +42,14 @@ type WalletRepository interface {
 	// MasterAddresses lists the addresses of a master's active wallets.
 	MasterAddresses(ctx context.Context, masterID string) ([]string, error)
 
+	// SetLedgerBalance says which ledger balance receives a wallet's deposits of a
+	// currency (the token symbol). Idempotent for the same balance; changing it to a
+	// different one is allowed only while nothing has been credited to the old one, so a
+	// deposit can never be credited to two places: domain.ErrAlreadyExists otherwise.
+	SetLedgerBalance(ctx context.Context, walletID, currency, ledgerBalanceID string) error
+	// LedgerBalance returns that balance's id, or domain.ErrNotFound if none is set.
+	LedgerBalance(ctx context.Context, walletID, currency string) (string, error)
+
 	// WatchAddresses lists the addresses to watch on a chain: every active wallet whose
 	// master is active on it. This feeds the indexer's address registry.
 	WatchAddresses(ctx context.Context, chainID int64) ([]string, error)

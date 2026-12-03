@@ -46,9 +46,11 @@ type TransferRepository interface {
 	ListTransfers(ctx context.Context, walletID string, limit int) ([]domain.Transfer, error)
 
 	// CreditConfirmed hands confirmed, uncredited incoming transfers to credit, oldest
-	// first, up to limit, and records the ledger id of each that succeeds. Several
-	// workers may call it at once; each transfer goes to one of them. It stops at the
-	// first failure, which leaves that transfer uncredited to be retried, and returns
-	// how many were credited.
+	// first, up to limit, and records the ledger id of each that succeeds. Only
+	// transfers whose wallet has a ledger balance for the currency are handed over; the
+	// others wait until one is set, without holding up the rest. Several workers may
+	// call it at once; each transfer goes to one of them. It stops at the first failure,
+	// which leaves that transfer uncredited to be retried, and returns how many were
+	// credited.
 	CreditConfirmed(ctx context.Context, limit int, credit CreditFunc) (int, error)
 }
