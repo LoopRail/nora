@@ -149,6 +149,11 @@ Where things go:
   `blockchain/factory.go`. Nothing in `application` changes.
 - **A new store or sink** (Postgres, NATS, ...): implement the interface in
   `internal/ports` in a new `infrastructure/<name>` package and wire it in `cmd`.
+- **A new command**: add a package `cmd/nora/internal/commands/<name>` that exposes
+  `New(*app.App) *cobra.Command`, register it in `cmd/nora/internal/cli/cli.go`, and put its
+  tests in `internal/e2e`. Commands never import each other or `cli`; shared start-up code
+  lives in `app` (also enforced by `internal/archtest`). Mark a command with
+  `app.SkipRedisAnnotation` if it must work without Redis.
 - **Config** is only a YAML schema (`infrastructure/config`) that maps into plain
   domain types; nothing else depends on its shape.
 
@@ -521,7 +526,15 @@ set, a per-chain dashboard is generated on startup. Sentry is optional
 
 ```
 nora
-├── cmd/nora/                  # CLI + composition root: indexer, watch, wallet, ledger, api
+├── cmd/nora/                  # the CLI and composition root (this is where adapters are wired)
+│   ├── main.go                #   starts the program
+│   └── internal/
+│       ├── cli/               #   assembles the command tree (the only place that lists commands)
+│       ├── app/               #   what every command shares: config, Redis, start-up, secrets bootstrap
+│       ├── commands/          #   one package per command, each exposing New(*app.App)
+│       │   ├── indexer/       #     the long-running indexer (command, workers, state, observability)
+│       │   ├── watch/  wallet/  ledger/  chains/  api/
+│       └── e2e/               #   end-to-end tests that drive the real command tree
 ├── internal/
 │   ├── domain/                # Chain, TransferEvent, tokens, addresses, Stellar strkeys, registry rules
 │   ├── consts/                # Network types, reserved chain-id range, intervals
@@ -565,7 +578,7 @@ golangci-lint run ./...          # lint (if installed)
 `go test ./...` includes `internal/archtest`, which fails if a change breaks the
 layering rules in [Architecture](#architecture). Redis is simulated with
 miniredis, and Blnk, Vault, Infisical and the Solana/Stellar nodes are replaced by
-in-process HTTP/WebSocket fakes. The end-to-end tests in `cmd/nora` run the real
+in-process HTTP/WebSocket fakes. The end-to-end tests in `cmd/nora/internal/e2e` run the real
 command tree against them.
 
 ### Real-chain tests (EVM)
@@ -598,12 +611,12 @@ USDC transfers including `getSignatureStatuses` confirmation, real Stellar testn
 They are read-only and off by default:
 
 ```bash
-NORA_LIVE=1 go test ./cmd/nora -run TestLive -v     # needs internet (and HELIUS_API_KEY for Solana)
+NORA_LIVE=1 go test ./cmd/nora/internal/e2e -run TestLive -v     # or: make test-live (needs internet and HELIUS_API_KEY)
 ```
 
 The EVM real-chain tests need `anvil` on `PATH` (or `~/.foundry/bin`, or `$NORA_ANVIL`) and skip
 themselves when it is missing or with `go test -short`. The contracts are in
-`cmd/nora/testdata/contracts` (compiled output is committed, so no `solc` is needed).
+`cmd/nora/internal/e2e/testdata/contracts` (compiled output is committed, so no `solc` is needed).
 Solana and Stellar have no equivalent local node here, so they rely on the
 fake-RPC tests plus `scripts/smoke-solana.sh` against devnet.
 

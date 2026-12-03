@@ -1,27 +1,30 @@
 BINARY_NAME := nora
-CMD_DIR     := ./cmd
+MAIN        := ./cmd/nora
 
-.PHONY: all build test lint clean run api indexer
+.PHONY: all build run test testv test-short test-live lint fmt tidy clean
 
 all: build
 
 build:
-	go build -o $(BINARY_NAME) .
+	go build -o $(BINARY_NAME) $(MAIN)
 
-api:
-	go build -o bin/api $(CMD_DIR)/api
-
-indexer:
-	go build -o bin/indexer $(CMD_DIR)/indexer
-
+# Pass arguments with ARGS, e.g. make run ARGS="chains check"
 run:
-	go run .
+	go run $(MAIN) $(ARGS)
 
 test:
 	go test ./...
 
 testv:
 	go test -v ./...
+
+# Skips the tests that start a local chain (Anvil) and the live-network tests.
+test-short:
+	go test -short ./...
+
+# Read-only tests against the real public networks; needs internet and HELIUS_API_KEY.
+test-live:
+	NORA_LIVE=1 go test $(MAIN)/internal/e2e -run TestLive -v
 
 lint:
 	@command -v golangci-lint >/dev/null 2>&1 || { echo "golangci-lint not installed"; exit 1; }
@@ -34,4 +37,4 @@ tidy:
 	go mod tidy
 
 clean:
-	rm -f $(BINARY_NAME) bin/api bin/indexer
+	rm -f $(BINARY_NAME)
