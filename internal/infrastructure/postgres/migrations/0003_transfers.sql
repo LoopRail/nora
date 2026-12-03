@@ -14,7 +14,7 @@ CREATE TABLE transfers (
     tx_hash          text        NOT NULL CHECK (tx_hash <> ''),
     log_index        integer     NOT NULL CHECK (log_index >= 0),
 
-    wallet_id        uuid        NOT NULL REFERENCES wallets (id),
+    wallet_id        uuid        NOT NULL,
     direction        text        NOT NULL CHECK (direction IN ('incoming', 'outgoing')),
     token            text        NOT NULL CHECK (token <> ''),   -- contract / mint / issuer as configured
     symbol           text        NOT NULL CHECK (symbol <> ''),
@@ -42,6 +42,10 @@ CREATE TABLE transfers (
     updated_at       timestamptz NOT NULL DEFAULT now(),
 
     CONSTRAINT transfers_natural_key UNIQUE (chain_id, tx_hash, log_index),
+
+    -- A transfer is recorded against a wallet on the SAME chain, so a deposit can never be
+    -- credited to a wallet on another chain.
+    CONSTRAINT transfers_wallet_on_same_chain FOREIGN KEY (wallet_id, chain_id) REFERENCES wallets (id, chain_id),
 
     CONSTRAINT transfers_confirmed_consistent CHECK ((status = 'confirmed') = (confirmed_at IS NOT NULL)),
     CONSTRAINT transfers_dropped_consistent   CHECK ((status = 'dropped')   = (dropped_at   IS NOT NULL)),

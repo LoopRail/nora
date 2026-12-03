@@ -17,18 +17,18 @@ A binary older than the database refuses to run.
 | Table | Purpose |
 |---|---|
 | `derivation_schemes` | How addresses derive from a master's secret (path template per network). Seeded: `v1-evm`, `v1-svm`. One `is_current` scheme per network (used for new masters). |
-| `master_wallets` | Root wallets. Many are allowed, each with a `purpose` (`custody`, `treasury`, `settlement`), a network, a scheme, a `secret_ref` (a pointer into the vault, never the secret) and its own index counter. |
-| `wallets` | Children derived from exactly one master, on the master's network. A person can have many. `kind` is `permanent` or `temporary`; `purpose` is `deposit`, `settlement` or `sweep`. No secrets. |
+| `master_wallets` | A project's root on **one chain**. Each chain a project uses has its own master, one live master per `(project_ref, chain_id, purpose)` with purpose `custody`, `treasury` or `settlement`. Holds a scheme, a `secret_ref` (a pointer into the vault, never the secret) and its own index counter. |
+| `wallets` | Children derived from exactly one master; they live on that master's chain. A person can have many. `kind` is `permanent` or `temporary`; `purpose` is `deposit`, `settlement` or `sweep`. No secrets. |
 | `wallet_ledger_balances` | Which Blnk balance a wallet's deposits credit, per currency. Several wallets may share one balance. |
 | `transfers` | Every token movement seen, and the durable queue for crediting the ledger. |
 
 ## Wallets
 
 ```
-master_wallets ──< wallets          (child index is unique per master)
-   custody          permanent deposit wallets      owner required
-   treasury         temporary wallets              expires_at required
-   settlement         purpose: deposit | settlement | sweep
+project + chain ─> master_wallets ──< wallets ──< transfers
+                   custody             permanent (owner required)    same chain,
+                   treasury            temporary (expires_at)        enforced
+                   settlement            purpose: deposit | settlement | sweep
 ```
 
 - A child's key is re-derived from `(master secret, derivation_index)`; the database only
@@ -38,7 +38,9 @@ master_wallets ──< wallets          (child index is unique per master)
 - Temporary wallets must have an `expires_at`; permanent ones never do. Settlement and sweep
   wallets are always temporary and may belong to no user (`owner_ref` null); deposit wallets
   always have an owner.
-- EVM addresses are stored lower-case. An address is unique per network.
+- A child's `chain_id` is always its master's. An address is unique per chain; EVM addresses are stored lower-case.
+- A transfer must be recorded against a wallet on the same chain.
+- Retiring a master frees its slot, so a replacement (key rotation) can be created.
 
 ## Transfers
 

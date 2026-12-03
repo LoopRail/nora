@@ -33,11 +33,17 @@ INSERT INTO derivation_schemes (id, network_type, path_template, description, is
     ('v1-svm', 'svm', 'm/44''/501/0''/0''/{index}''',
      'nora v1: SLIP-10 ed25519 with an unhardened coin type 501, so it differs from Phantom. Account, change and index are hardened.', true);
 
--- A master wallet: the root that child wallets derive from. There can be many (customer
--- custody, treasury, settlement...). Its secret stays in the vault; secret_ref says where.
+-- A master wallet: a project's root on ONE chain. Every child wallet derived from it lives
+-- on that chain. Each chain a project uses has its own master (and a project can have
+-- several per chain, one per purpose: custody, treasury, settlement). The secret stays in
+-- the vault; secret_ref says where.
 CREATE TABLE master_wallets (
     id           uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     name         text        NOT NULL UNIQUE CHECK (name <> ''),
+
+    -- The consuming system's id for the project this master serves. Opaque, like owner_ref.
+    project_ref  text        NOT NULL CHECK (project_ref <> ''),
+    chain_id     bigint      NOT NULL,   -- as configured for the chain in nora (see the chain registry)
     network_type text        NOT NULL,
     scheme_id    text        NOT NULL,
     purpose      text        NOT NULL CHECK (purpose IN ('custody', 'treasury', 'settlement')),
@@ -53,8 +59,11 @@ CREATE TABLE master_wallets (
 
     CONSTRAINT master_wallets_scheme_matches_network
         FOREIGN KEY (scheme_id, network_type) REFERENCES derivation_schemes (id, network_type),
-    UNIQUE (id, network_type)   -- lets children prove they share their master's network
+    UNIQUE (id, chain_id, network_type)   -- lets children prove they share their master's chain
 );
+
+-- One live master per project, chain and purpose.
+CREATE UNIQUE INDEX master_wallets_one_active ON master_wallets (project_ref, chain_id, purpose) WHERE status = 'active';
 
 CREATE TRIGGER master_wallets_set_updated_at BEFORE UPDATE ON master_wallets FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
@@ -84,6 +93,7 @@ CREATE TABLE wallets (
     id               uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
 
     master_id        uuid        NOT NULL,
+    chain_id         bigint      NOT NULL,   -- always the master's chain
     network_type     text        NOT NULL,
     derivation_index integer     NOT NULL CHECK (derivation_index >= 0), -- integer tops out at 2^31-1, the BIP-44 limit
     address          text        NOT NULL CHECK (address <> ''),
@@ -102,13 +112,14 @@ CREATE TABLE wallets (
     updated_at       timestamptz NOT NULL DEFAULT now(),
     retired_at       timestamptz,
 
-    -- A child belongs to one master and shares its network.
-    CONSTRAINT wallets_master_matches_network
-        FOREIGN KEY (master_id, network_type) REFERENCES master_wallets (id, network_type),
+    -- A child belongs to one master and shares its chain and network.
+    CONSTRAINT wallets_master_matches_chain
+        FOREIGN KEY (master_id, chain_id, network_type) REFERENCES master_wallets (id, chain_id, network_type),
 
-    -- An index is used once per master, and an address once per network.
+    -- An index is used once per master, and an address once per chain.
     CONSTRAINT wallets_derivation_unique UNIQUE (master_id, derivation_index),
-    CONSTRAINT wallets_address_unique    UNIQUE (network_type, address),
+    CONSTRAINT wallets_address_unique    UNIQUE (chain_id, address),
+    UNIQUE (id, chain_id),   -- lets transfers prove they share their wallet's chain
 
     -- EVM addresses are stored lower-case, exactly as the watch list and the indexer use
     -- them. (Solana and Stellar addresses are case-sensitive and stored as given.)

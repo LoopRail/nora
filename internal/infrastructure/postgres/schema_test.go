@@ -44,8 +44,9 @@ func wantErr(t *testing.T, err error, substr, what string) {
 // For an unknown scheme it returns an id that matches no master.
 func masterFor(pool *pgxpool.Pool, scheme string) string {
 	var id string
-	err := pool.QueryRow(ctx, `INSERT INTO master_wallets (name, network_type, scheme_id, purpose, secret_ref)
-	    SELECT 'test-' || id, network_type, id, 'custody', 'vault://test/' || id FROM derivation_schemes WHERE id = $1
+	err := pool.QueryRow(ctx, `INSERT INTO master_wallets (name, project_ref, chain_id, network_type, scheme_id, purpose, secret_ref)
+	    SELECT 'test-' || id, 'proj', CASE network_type WHEN 'evm' THEN 8453 WHEN 'svm' THEN 900 ELSE 901 END,
+	           network_type, id, 'custody', 'vault://test/' || id FROM derivation_schemes WHERE id = $1
 	    ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING id`, scheme).Scan(&id)
 	if err != nil {
 		return "00000000-0000-0000-0000-000000000000"
@@ -67,7 +68,7 @@ func addWallet(t *testing.T, pool *pgxpool.Pool, owner, network, scheme, address
 		t.Fatal(err)
 	}
 	if err := tx.QueryRow(ctx,
-		`INSERT INTO wallets (master_id, owner_ref, network_type, derivation_index, address) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+		`INSERT INTO wallets (master_id, chain_id, owner_ref, network_type, derivation_index, address) VALUES ($1,COALESCE((SELECT chain_id FROM master_wallets WHERE id = $1), 0),$2,$3,$4,$5) RETURNING id`,
 		master, owner, network, index, address).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +80,7 @@ func addWallet(t *testing.T, pool *pgxpool.Pool, owner, network, scheme, address
 
 func insertWallet(pool *pgxpool.Pool, owner, network, scheme string, index int, address string) error {
 	_, err := pool.Exec(ctx,
-		`INSERT INTO wallets (master_id, owner_ref, network_type, derivation_index, address) VALUES ($1,$2,$3,$4,$5)`,
+		`INSERT INTO wallets (master_id, chain_id, owner_ref, network_type, derivation_index, address) VALUES ($1,COALESCE((SELECT chain_id FROM master_wallets WHERE id = $1), 0),$2,$3,$4,$5)`,
 		masterFor(pool, scheme), owner, network, index, address)
 	return err
 }
@@ -141,8 +142,8 @@ func TestAllocate_HandsOutSequentialIndexesPerMaster(t *testing.T) {
 	}
 	// A second master of the same scheme has its own counter, and so does another network's.
 	var second string
-	if err := pool.QueryRow(ctx, `INSERT INTO master_wallets (name, network_type, scheme_id, purpose, secret_ref)
-	    VALUES ('second','evm','v1-evm','treasury','vault://second') RETURNING id`).Scan(&second); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO master_wallets (name, project_ref, chain_id, network_type, scheme_id, purpose, secret_ref)
+	    VALUES ('second','proj',8453,'evm','v1-evm','treasury','vault://second') RETURNING id`).Scan(&second); err != nil {
 		t.Fatal(err)
 	}
 	for _, m := range []string{second, masterFor(pool, "v1-svm")} {
@@ -221,24 +222,42 @@ func TestAllocate_StopsAtTheBIP44LimitAndRejectsUnusableMasters(t *testing.T) {
 
 func TestMasterWallets_Constraints(t *testing.T) {
 	pool := migrated(t)
-	ins := func(name, network, scheme, purpose, ref string) error {
-		_, err := pool.Exec(ctx, `INSERT INTO master_wallets (name, network_type, scheme_id, purpose, secret_ref) VALUES ($1,$2,$3,$4,$5)`, name, network, scheme, purpose, ref)
+	ins := func(name, project string, chain int, network, scheme, purpose, ref string) error {
+		_, err := pool.Exec(ctx, `INSERT INTO master_wallets (name, project_ref, chain_id, network_type, scheme_id, purpose, secret_ref) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+			name, project, chain, network, scheme, purpose, ref)
 		return err
 	}
-	if err := ins("custody-evm", "evm", "v1-evm", "custody", "vault://nora/custody"); err != nil {
+	if err := ins("acme-base-custody", "acme", 8453, "evm", "v1-evm", "custody", "vault://acme/base"); err != nil {
 		t.Fatal(err)
 	}
-	// Several masters per network are the point: custody, treasury, settlement.
+	// Each chain gets its own master, and a chain can have one per purpose.
+	if err := ins("acme-celo-custody", "acme", 42220, "evm", "v1-evm", "custody", "vault://acme/celo"); err != nil {
+		t.Errorf("a master on another chain must be allowed: %v", err)
+	}
 	for _, p := range []string{"treasury", "settlement"} {
-		if err := ins("evm-"+p, "evm", "v1-evm", p, "vault://nora/"+p); err != nil {
+		if err := ins("acme-base-"+p, "acme", 8453, "evm", "v1-evm", p, "vault://acme/"+p); err != nil {
 			t.Errorf("a %s master must be allowed alongside custody: %v", p, err)
 		}
 	}
-	wantErr(t, ins("custody-evm", "evm", "v1-evm", "custody", "x"), "master_wallets_name_key", "a duplicate name")
-	wantErr(t, ins("m1", "svm", "v1-evm", "custody", "x"), "master_wallets_scheme_matches_network", "an SVM master on an EVM scheme")
-	wantErr(t, ins("m2", "evm", "v1-evm", "hot", "x"), "purpose", "an unknown purpose")
-	wantErr(t, ins("m3", "evm", "v1-evm", "custody", ""), "secret_ref", "an empty secret reference")
-	wantErr(t, ins("", "evm", "v1-evm", "custody", "x"), "name", "an empty name")
+	if err := ins("globex-base-custody", "globex", 8453, "evm", "v1-evm", "custody", "vault://globex/base"); err != nil {
+		t.Errorf("another project on the same chain must be allowed: %v", err)
+	}
+
+	wantErr(t, ins("dup", "acme", 8453, "evm", "v1-evm", "custody", "x"), "master_wallets_one_active", "a second live custody master for the same project and chain")
+	wantErr(t, ins("acme-base-custody", "acme", 10, "evm", "v1-evm", "custody", "x"), "master_wallets_name_key", "a duplicate name")
+	wantErr(t, ins("m1", "p", 900, "svm", "v1-evm", "custody", "x"), "master_wallets_scheme_matches_network", "an SVM master on an EVM scheme")
+	wantErr(t, ins("m2", "p", 1, "evm", "v1-evm", "hot", "x"), "purpose", "an unknown purpose")
+	wantErr(t, ins("m3", "p", 1, "evm", "v1-evm", "custody", ""), "secret_ref", "an empty secret reference")
+	wantErr(t, ins("m4", "", 1, "evm", "v1-evm", "custody", "x"), "project_ref", "an empty project")
+	wantErr(t, ins("", "p", 1, "evm", "v1-evm", "custody", "x"), "name", "an empty name")
+
+	// Retiring a master frees its slot for a replacement (a key rotation).
+	if _, err := pool.Exec(ctx, "UPDATE master_wallets SET status='retired' WHERE name='acme-base-custody'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ins("acme-base-custody-2", "acme", 8453, "evm", "v1-evm", "custody", "vault://acme/base-2"); err != nil {
+		t.Errorf("a replacement after retiring must be allowed: %v", err)
+	}
 }
 
 // --- wallets ---------------------------------------------------------------------------
@@ -278,10 +297,10 @@ func TestWallets_RejectBadData(t *testing.T) {
 		{"EVM address without 0x", insertWallet(pool, owner(), "evm", "v1-evm", 53, lettered[2:]), "wallets_evm_address_format"},
 		{"duplicate address", insertWallet(pool, owner(), "evm", "v1-evm", 54, evmAddr(1)), "wallets_address_unique"},
 		{"duplicate derivation index", insertWallet(pool, owner(), "evm", "v1-evm", 0, evmAddr(77)), "wallets_derivation_unique"},
-		{"SVM wallet under an EVM master", insertWallet(pool, owner(), "svm", "v1-evm", 55, svm), "wallets_master_matches_network"},
-		{"EVM wallet under an SVM master", insertWallet(pool, owner(), "evm", "v1-svm", 56, evmAddr(78)), "wallets_master_matches_network"},
-		{"unknown master", insertWallet(pool, owner(), "evm", "v9", 57, evmAddr(79)), "wallets_master_matches_network"},
-		{"unknown network", insertWallet(pool, owner(), "bitcoin", "v1-evm", 60, "bc1q"), "wallets_master_matches_network"},
+		{"SVM wallet under an EVM master", insertWallet(pool, owner(), "svm", "v1-evm", 55, svm), "wallets_master_matches_chain"},
+		{"EVM wallet under an SVM master", insertWallet(pool, owner(), "evm", "v1-svm", 56, evmAddr(78)), "wallets_master_matches_chain"},
+		{"unknown master", insertWallet(pool, owner(), "evm", "v9", 57, evmAddr(79)), "wallets_master_matches_chain"},
+		{"unknown network", insertWallet(pool, owner(), "bitcoin", "v1-evm", 60, "bc1q"), "wallets_master_matches_chain"},
 		{"negative index", insertWallet(pool, owner(), "evm", "v1-evm", -1, evmAddr(80)), "derivation_index"},
 		{"empty owner", insertWallet(pool, "", "evm", "v1-evm", 58, evmAddr(82)), "owner_ref"},
 		{"empty address", insertWallet(pool, owner(), "svm", "v1-svm", 59, ""), "address"},
@@ -291,7 +310,7 @@ func TestWallets_RejectBadData(t *testing.T) {
 	}
 
 	// The column is a 32-bit integer, so 2^31 cannot even be stored: BIP-44's limit is built in.
-	_, err := pool.Exec(ctx, "INSERT INTO wallets (master_id, owner_ref, network_type, derivation_index, address) VALUES ($1,'x','evm',2147483648,$2)", masterFor(pool, "v1-evm"), evmAddr(81))
+	_, err := pool.Exec(ctx, "INSERT INTO wallets (master_id, chain_id, owner_ref, network_type, derivation_index, address) VALUES ($1,8453,'x','evm',2147483648,$2)", masterFor(pool, "v1-evm"), evmAddr(81))
 	wantErr(t, err, "out of range", "an index of 2^31")
 	if err := insertWallet(pool, owner(), "evm", "v1-evm", 2147483647, evmAddr(83)); err != nil {
 		t.Errorf("the last valid index (2^31-1) must be storable: %v", err)
@@ -309,10 +328,10 @@ func TestWallets_APersonCanHaveManyWalletsFromManyMasters(t *testing.T) {
 		addWallet(t, pool, "user-1", "evm", "v1-evm", evmAddr(i))
 	}
 	var treasury string
-	pool.QueryRow(ctx, `INSERT INTO master_wallets (name, network_type, scheme_id, purpose, secret_ref)
-	    VALUES ('treasury','evm','v1-evm','treasury','vault://t') RETURNING id`).Scan(&treasury)
+	pool.QueryRow(ctx, `INSERT INTO master_wallets (name, project_ref, chain_id, network_type, scheme_id, purpose, secret_ref)
+	    VALUES ('treasury','proj',8453,'evm','v1-evm','treasury','vault://t') RETURNING id`).Scan(&treasury)
 	// The same index under a different master is a different key, so it is allowed.
-	if _, err := pool.Exec(ctx, `INSERT INTO wallets (master_id, owner_ref, network_type, derivation_index, address) VALUES ($1,'user-1','evm',0,$2)`, treasury, evmAddr(10)); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO wallets (master_id, chain_id, owner_ref, network_type, derivation_index, address) VALUES ($1,8453,'user-1','evm',0,$2)`, treasury, evmAddr(10)); err != nil {
 		t.Errorf("index 0 under another master must be allowed: %v", err)
 	}
 	var n int
@@ -326,8 +345,8 @@ func TestWallets_TemporaryWalletsForSettlementsAndSweeps(t *testing.T) {
 	pool := migrated(t)
 	master := masterFor(pool, "v1-evm")
 	add := func(idx int, addr, owner any, kind, purpose string, expires any) error {
-		_, err := pool.Exec(ctx, `INSERT INTO wallets (master_id, owner_ref, network_type, derivation_index, address, kind, purpose, expires_at)
-		    VALUES ($1,$2,'evm',$3,$4,$5,$6,$7)`, master, owner, idx, addr, kind, purpose, expires)
+		_, err := pool.Exec(ctx, `INSERT INTO wallets (master_id, chain_id, owner_ref, network_type, derivation_index, address, kind, purpose, expires_at)
+		    VALUES ($1,8453,$2,'evm',$3,$4,$5,$6,$7)`, master, owner, idx, addr, kind, purpose, expires)
 		return err
 	}
 	soon := time.Now().Add(time.Hour)
@@ -451,8 +470,14 @@ func TestTransfers_TheSameTransferIsRecordedOnce(t *testing.T) {
 	if n, _ := insertTransfer(pool, w, tr{chain: 8453, tx: "0xabc", log: 1}); n != 1 {
 		t.Error("another log in the same transaction is a different transfer")
 	}
-	if n, _ := insertTransfer(pool, w, tr{chain: 42220, tx: "0xabc", log: 0}); n != 1 {
-		t.Error("the same hash on another chain is a different transfer")
+	// The same hash on another chain is a different transfer (recorded against a wallet there).
+	var celoMaster, celoWallet string
+	pool.QueryRow(ctx, `INSERT INTO master_wallets (name, project_ref, chain_id, network_type, scheme_id, purpose, secret_ref)
+	    VALUES ('celo','proj',42220,'evm','v1-evm','custody','vault://celo') RETURNING id`).Scan(&celoMaster)
+	pool.QueryRow(ctx, `INSERT INTO wallets (master_id, chain_id, owner_ref, network_type, derivation_index, address)
+	    VALUES ($1,42220,'user-1','evm',0,$2) RETURNING id`, celoMaster, evmAddr(500)).Scan(&celoWallet)
+	if n, err := insertTransfer(pool, celoWallet, tr{chain: 42220, tx: "0xabc", log: 0}); n != 1 || err != nil {
+		t.Errorf("the same hash on another chain is a different transfer: %d, %v", n, err)
 	}
 	var count int
 	_ = pool.QueryRow(ctx, "SELECT count(*) FROM transfers").Scan(&count)
@@ -479,7 +504,7 @@ func TestTransfers_AmountBounds(t *testing.T) {
 	w := transferWallet(t, pool)
 	maxUint256 := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1)).String()
 
-	if _, err := insertTransfer(pool, w, tr{chain: 1, tx: "0x1", amount: maxUint256}); err != nil {
+	if _, err := insertTransfer(pool, w, tr{chain: 8453, tx: "0x1", amount: maxUint256}); err != nil {
 		t.Errorf("the largest uint256 must fit exactly: %v", err)
 	}
 	var got string
@@ -487,13 +512,13 @@ func TestTransfers_AmountBounds(t *testing.T) {
 	if got != maxUint256 {
 		t.Errorf("stored %s, want %s: money must round-trip exactly", got, maxUint256)
 	}
-	_, err := insertTransfer(pool, w, tr{chain: 1, tx: "0x2", amount: maxUint256 + "0"})
+	_, err := insertTransfer(pool, w, tr{chain: 8453, tx: "0x2", amount: maxUint256 + "0"})
 	wantErr(t, err, "numeric field overflow", "a number beyond uint256")
-	_, err = insertTransfer(pool, w, tr{chain: 1, tx: "0x3", amount: "0"})
+	_, err = insertTransfer(pool, w, tr{chain: 8453, tx: "0x3", amount: "0"})
 	wantErr(t, err, "amount", "a zero amount")
-	_, err = insertTransfer(pool, w, tr{chain: 1, tx: "0x4", amount: "-5"})
+	_, err = insertTransfer(pool, w, tr{chain: 8453, tx: "0x4", amount: "-5"})
 	wantErr(t, err, "amount", "a negative amount")
-	_, err = insertTransfer(pool, w, tr{chain: 1, tx: "0x5", amount: "1.5"})
+	_, err = insertTransfer(pool, w, tr{chain: 8453, tx: "0x5", amount: "1.5"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,11 +530,11 @@ func TestTransfers_AmountBounds(t *testing.T) {
 
 func TestTransfers_RequireARealWallet(t *testing.T) {
 	pool := migrated(t)
-	_, err := insertTransfer(pool, "00000000-0000-0000-0000-000000000000", tr{chain: 1, tx: "0x1"})
+	_, err := insertTransfer(pool, "00000000-0000-0000-0000-000000000000", tr{chain: 8453, tx: "0x1"})
 	wantErr(t, err, "foreign key", "a transfer for an unknown wallet")
 
 	w := transferWallet(t, pool)
-	insertTransfer(pool, w, tr{chain: 1, tx: "0x2"})
+	insertTransfer(pool, w, tr{chain: 8453, tx: "0x2"})
 	_, err = pool.Exec(ctx, "DELETE FROM wallets WHERE id=$1", w)
 	wantErr(t, err, "foreign key", "deleting a wallet that has history")
 }
@@ -517,8 +542,8 @@ func TestTransfers_RequireARealWallet(t *testing.T) {
 func TestTransfers_StatusLifecycle(t *testing.T) {
 	pool := migrated(t)
 	w := transferWallet(t, pool)
-	insertTransfer(pool, w, tr{chain: 1, tx: "0xa"})
-	insertTransfer(pool, w, tr{chain: 1, tx: "0xb"})
+	insertTransfer(pool, w, tr{chain: 8453, tx: "0xa"})
+	insertTransfer(pool, w, tr{chain: 8453, tx: "0xb"})
 	exec := func(sql string, a ...any) error { _, err := pool.Exec(ctx, sql, a...); return err }
 
 	// pending -> confirmed
@@ -558,7 +583,7 @@ func TestTransfers_StatusLifecycle(t *testing.T) {
 func TestTransfers_StatusAndTimestampsMustAgree(t *testing.T) {
 	pool := migrated(t)
 	w := transferWallet(t, pool)
-	insertTransfer(pool, w, tr{chain: 1, tx: "0xa"})
+	insertTransfer(pool, w, tr{chain: 8453, tx: "0xa"})
 	_, err := pool.Exec(ctx, "UPDATE transfers SET status='confirmed'")
 	wantErr(t, err, "transfers_confirmed_consistent", "confirmed without a timestamp")
 	_, err = pool.Exec(ctx, "UPDATE transfers SET confirmed_at=now()")
@@ -570,7 +595,7 @@ func TestTransfers_StatusAndTimestampsMustAgree(t *testing.T) {
 func TestTransfers_WhatTheChainSaidCannotBeEdited(t *testing.T) {
 	pool := migrated(t)
 	w := transferWallet(t, pool)
-	insertTransfer(pool, w, tr{chain: 1, tx: "0xa"})
+	insertTransfer(pool, w, tr{chain: 8453, tx: "0xa"})
 	for _, col := range []string{"amount = amount + 1", "to_address = '0xattacker'", "from_address = '0xother'", "token = '0xfake'", "symbol = 'EURC'", "direction = 'outgoing'", "tx_hash = '0xz'", "log_index = 9", "chain_id = 2"} {
 		_, err := pool.Exec(ctx, "UPDATE transfers SET "+col)
 		wantErr(t, err, "cannot be changed", "editing "+col)
@@ -583,9 +608,9 @@ func TestTransfers_WhatTheChainSaidCannotBeEdited(t *testing.T) {
 func TestTransfers_CreditingRules(t *testing.T) {
 	pool := migrated(t)
 	w := transferWallet(t, pool)
-	insertTransfer(pool, w, tr{chain: 1, tx: "0xpending"})
-	insertTransfer(pool, w, tr{chain: 1, tx: "0xout", direction: "outgoing"})
-	insertTransfer(pool, w, tr{chain: 1, tx: "0xin"})
+	insertTransfer(pool, w, tr{chain: 8453, tx: "0xpending"})
+	insertTransfer(pool, w, tr{chain: 8453, tx: "0xout", direction: "outgoing"})
+	insertTransfer(pool, w, tr{chain: 8453, tx: "0xin"})
 	exec := func(sql string, a ...any) error { _, err := pool.Exec(ctx, sql, a...); return err }
 	exec("UPDATE transfers SET status='confirmed', confirmed_at=now() WHERE tx_hash IN ('0xout','0xin')")
 
@@ -605,10 +630,10 @@ func TestTransfers_CreditQueueIsClaimedWithoutOverlap(t *testing.T) {
 	pool := migrated(t)
 	w := transferWallet(t, pool)
 	for i := 0; i < 6; i++ {
-		insertTransfer(pool, w, tr{chain: 1, tx: fmt.Sprintf("0x%d", i)})
+		insertTransfer(pool, w, tr{chain: 8453, tx: fmt.Sprintf("0x%d", i)})
 	}
 	pool.Exec(ctx, "UPDATE transfers SET status='confirmed', confirmed_at=now() - (random() * interval '1 minute')")
-	insertTransfer(pool, w, tr{chain: 1, tx: "0xpending"}) // not confirmed: must never be claimed
+	insertTransfer(pool, w, tr{chain: 8453, tx: "0xpending"}) // not confirmed: must never be claimed
 
 	const claim = `SELECT tx_hash FROM transfers
 	               WHERE status='confirmed' AND direction='incoming' AND credited_at IS NULL
@@ -650,7 +675,7 @@ func TestTransfers_TheCreditQueueIndexIsUsed(t *testing.T) {
 	pool := migrated(t)
 	w := transferWallet(t, pool)
 	for i := 0; i < 400; i++ {
-		insertTransfer(pool, w, tr{chain: 1, tx: fmt.Sprintf("0x%d", i)})
+		insertTransfer(pool, w, tr{chain: 8453, tx: fmt.Sprintf("0x%d", i)})
 	}
 	pool.Exec(ctx, "UPDATE transfers SET status='confirmed', confirmed_at=now() WHERE log_index = 0 AND tx_hash <> '0x1'")
 	pool.Exec(ctx, "UPDATE transfers SET credited_at=now(), ledger_transaction_id='t' || id WHERE tx_hash <> '0x5'")
@@ -676,3 +701,36 @@ func TestTransfers_TheCreditQueueIndexIsUsed(t *testing.T) {
 
 // pgxTime wraps a scanned timestamp so the tests above read cleanly.
 type pgxTime struct{ t time.Time }
+
+func TestWallets_ChildrenLiveOnTheirMastersChain(t *testing.T) {
+	pool := migrated(t)
+	master := masterFor(pool, "v1-evm") // chain 8453
+	ins := func(chain int, addr string, idx int) error {
+		_, err := pool.Exec(ctx, `INSERT INTO wallets (master_id, chain_id, owner_ref, network_type, derivation_index, address)
+		    VALUES ($1,$2,'u','evm',$3,$4)`, master, chain, idx, addr)
+		return err
+	}
+	wantErr(t, ins(42220, evmAddr(1), 0), "wallets_master_matches_chain", "a child on a different chain from its master")
+	if err := ins(8453, evmAddr(1), 0); err != nil {
+		t.Fatal(err)
+	}
+
+	// An address is unique per chain: the same string on another chain is another wallet.
+	var other string
+	pool.QueryRow(ctx, `INSERT INTO master_wallets (name, project_ref, chain_id, network_type, scheme_id, purpose, secret_ref)
+	    VALUES ('other','proj',42220,'evm','v1-evm','custody','vault://o') RETURNING id`).Scan(&other)
+	if _, err := pool.Exec(ctx, `INSERT INTO wallets (master_id, chain_id, owner_ref, network_type, derivation_index, address) VALUES ($1,42220,'u','evm',0,$2)`, other, evmAddr(1)); err != nil {
+		t.Errorf("the same address on another chain must be allowed: %v", err)
+	}
+	wantErr(t, ins(8453, evmAddr(1), 5), "wallets_address_unique", "the same address twice on one chain")
+}
+
+func TestTransfers_MustMatchTheirWalletsChain(t *testing.T) {
+	pool := migrated(t)
+	w := transferWallet(t, pool) // a wallet on chain 8453
+	_, err := insertTransfer(pool, w, tr{chain: 42220, tx: "0xwrongchain"})
+	wantErr(t, err, "transfers_wallet_on_same_chain", "a Celo transfer credited to a Base wallet")
+	if n, err := insertTransfer(pool, w, tr{chain: 8453, tx: "0xok"}); n != 1 || err != nil {
+		t.Errorf("a transfer on the wallet's own chain: %d, %v", n, err)
+	}
+}
