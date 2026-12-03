@@ -33,22 +33,24 @@ INSERT INTO derivation_schemes (id, network_type, path_template, description, is
     ('v1-svm', 'svm', 'm/44''/501/0''/0''/{index}''',
      'nora v1: SLIP-10 ed25519 with an unhardened coin type 501, so it differs from Phantom. Account, change and index are hardened.', true);
 
--- A wallet key: one secret (an HD seed held in the vault) plus the counter that hands out
--- derivation indexes from it. Nothing secret lives here; secret_ref says where it is.
+-- A master wallet: a project's root for a whole network, with its own key. The key's secret
+-- (an HD seed) stays in the vault; secret_ref says where. Nothing secret lives here.
 --
--- scope decides how far a key reaches, and so whether addresses are the same across chains:
---   shared    one key serves several chains of one project and purpose (say Base and Celo).
---             Index N derives the same address on every one of those chains, so a person
---             keeps ONE address across all of them.
---   isolated  one key serves exactly one chain. Each chain's addresses are distinct.
-CREATE TABLE wallet_keys (
+-- On an EVM network one key controls the same address on EVERY EVM chain, so a master is
+-- not tied to one chain: master_chains lists the chains it is active on, and a child
+-- wallet's address is the same on all of them. Different projects are isolated from each
+-- other by having different masters, each with its own secret.
+CREATE TABLE master_wallets (
     id           uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
-    secret_ref   text        NOT NULL UNIQUE CHECK (secret_ref <> ''),   -- a vault path or key name, never the secret itself
+    name         text        NOT NULL UNIQUE CHECK (name <> ''),
+    project_ref  text        NOT NULL CHECK (project_ref <> ''),   -- the consuming system's project id; opaque, like owner_ref
     network_type text        NOT NULL,
     scheme_id    text        NOT NULL,
-    project_ref  text        NOT NULL CHECK (project_ref <> ''),         -- the consuming system's project id; opaque, like owner_ref
     purpose      text        NOT NULL CHECK (purpose IN ('custody', 'treasury', 'settlement')),
-    scope        text        NOT NULL CHECK (scope IN ('shared', 'isolated')),
+
+    -- One secret per master, never shared: two masters pointing at one secret would
+    -- silently share every address.
+    secret_ref   text        NOT NULL UNIQUE CHECK (secret_ref <> ''),
     status       text        NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'retired')),
 
     -- The next free derivation index. Allocate with allocate_derivation_index(); do not
@@ -58,72 +60,50 @@ CREATE TABLE wallet_keys (
     created_at   timestamptz NOT NULL DEFAULT now(),
     updated_at   timestamptz NOT NULL DEFAULT now(),
 
-    CONSTRAINT wallet_keys_scheme_matches_network
+    CONSTRAINT master_wallets_scheme_matches_network
         FOREIGN KEY (scheme_id, network_type) REFERENCES derivation_schemes (id, network_type),
-    UNIQUE (id, network_type, project_ref, purpose, scope)   -- lets masters prove they match their key
+    UNIQUE (id, network_type)   -- lets children and chains prove they share their master's network
 );
 
-CREATE TRIGGER wallet_keys_set_updated_at BEFORE UPDATE ON wallet_keys FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+-- One live master per project, network and purpose.
+CREATE UNIQUE INDEX master_wallets_one_active ON master_wallets (project_ref, network_type, purpose) WHERE status = 'active';
 
--- Atomically hands out a key's next derivation index. It runs inside the caller's
+CREATE TRIGGER master_wallets_set_updated_at BEFORE UPDATE ON master_wallets FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- The chains a master is active on. chain_id is the number configured for the chain in
+-- nora. Disable a chain to stop watching it; the row stays because transfers point at it.
+CREATE TABLE master_chains (
+    master_id    uuid        NOT NULL,
+    chain_id     bigint      NOT NULL,
+    network_type text        NOT NULL,
+    status       text        NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (master_id, chain_id),
+    CONSTRAINT master_chains_matches_master
+        FOREIGN KEY (master_id, network_type) REFERENCES master_wallets (id, network_type)
+);
+
+CREATE INDEX master_chains_chain_idx ON master_chains (chain_id) WHERE status = 'active';
+
+-- Atomically hands out a master's next derivation index. It runs inside the caller's
 -- transaction, so if the wallet insert that follows fails and rolls back, the index is
 -- handed back too (unlike a sequence, which leaves gaps). Concurrent callers queue on the
--- key's row. Indexes stop at 2^31-1: from 2^31 up a derivation index is out of spec (see
--- wallet.MaxIndex). Retired keys hand out nothing.
---
--- For a shared key, allocate ONCE and create the person's wallet on every chain with that
--- same index, in one transaction.
-CREATE FUNCTION allocate_derivation_index(p_key uuid) RETURNS integer LANGUAGE plpgsql AS $$
+-- master's row. Indexes stop at 2^31-1: from 2^31 up a derivation index is out of spec
+-- (see wallet.MaxIndex). Retired masters hand out nothing.
+CREATE FUNCTION allocate_derivation_index(p_master uuid) RETURNS integer LANGUAGE plpgsql AS $$
 DECLARE
     allocated bigint;
 BEGIN
-    UPDATE wallet_keys
+    UPDATE master_wallets
        SET next_index = next_index + 1
-     WHERE id = p_key AND status = 'active' AND next_index <= 2147483647
+     WHERE id = p_master AND status = 'active' AND next_index <= 2147483647
     RETURNING next_index - 1 INTO allocated;
 
     IF allocated IS NULL THEN
-        RAISE EXCEPTION 'no derivation index available for key "%" (unknown, retired or exhausted)', p_key;
+        RAISE EXCEPTION 'no derivation index available for master wallet "%" (unknown, retired or exhausted)', p_master;
     END IF;
     RETURN allocated::integer;
 END $$;
-
--- A master wallet: a project's root on ONE chain, derived from a key. Each chain a project
--- uses has its own master (and a project can have one per purpose: custody, treasury,
--- settlement). Several masters on different chains may share a key when its scope is
--- 'shared'; an 'isolated' key has exactly one master.
-CREATE TABLE master_wallets (
-    id           uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
-    name         text        NOT NULL UNIQUE CHECK (name <> ''),
-    key_id       uuid        NOT NULL,
-    chain_id     bigint      NOT NULL,   -- as configured for the chain in nora (see the chain registry)
-
-    -- Copies of the key's own fields, enforced equal by the foreign key below: a master
-    -- cannot use a key that belongs to another project, purpose or network.
-    network_type text        NOT NULL,
-    project_ref  text        NOT NULL,
-    purpose      text        NOT NULL,
-    key_scope    text        NOT NULL,
-
-    status       text        NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'retired')),
-    created_at   timestamptz NOT NULL DEFAULT now(),
-    updated_at   timestamptz NOT NULL DEFAULT now(),
-
-    CONSTRAINT master_wallets_matches_key
-        FOREIGN KEY (key_id, network_type, project_ref, purpose, key_scope)
-        REFERENCES wallet_keys (id, network_type, project_ref, purpose, scope),
-    UNIQUE (id, chain_id, network_type)   -- lets children prove they share their master's chain
-);
-
--- One live master per project, chain and purpose.
-CREATE UNIQUE INDEX master_wallets_one_active ON master_wallets (project_ref, chain_id, purpose) WHERE status = 'active';
-
--- An isolated key serves one master, ever: that is what keeps chains' addresses distinct.
-CREATE UNIQUE INDEX master_wallets_isolated_key_unique ON master_wallets (key_id) WHERE key_scope = 'isolated';
-
-CREATE INDEX master_wallets_key_idx ON master_wallets (key_id);
-
-CREATE TRIGGER master_wallets_set_updated_at BEFORE UPDATE ON master_wallets FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 -- Child wallets. A person can have as many as they like. Permanent ones are long-lived
 -- deposit addresses; temporary ones exist for a purpose (a settlement, a sweep) and expire.
@@ -131,7 +111,6 @@ CREATE TABLE wallets (
     id               uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
 
     master_id        uuid        NOT NULL,
-    chain_id         bigint      NOT NULL,   -- always the master's chain
     network_type     text        NOT NULL,
     derivation_index integer     NOT NULL CHECK (derivation_index >= 0), -- integer tops out at 2^31-1, the BIP-44 limit
     address          text        NOT NULL CHECK (address <> ''),
@@ -150,14 +129,15 @@ CREATE TABLE wallets (
     updated_at       timestamptz NOT NULL DEFAULT now(),
     retired_at       timestamptz,
 
-    -- A child belongs to one master and shares its chain and network.
-    CONSTRAINT wallets_master_matches_chain
-        FOREIGN KEY (master_id, chain_id, network_type) REFERENCES master_wallets (id, chain_id, network_type),
+    -- A child belongs to one master and shares its network.
+    CONSTRAINT wallets_master_matches_network
+        FOREIGN KEY (master_id, network_type) REFERENCES master_wallets (id, network_type),
 
-    -- An index is used once per master, and an address once per chain.
+    -- An index is used once per master. An address is one wallet: on an EVM network it is
+    -- the same address on every chain, so it is unique per network, not per chain.
     CONSTRAINT wallets_derivation_unique UNIQUE (master_id, derivation_index),
-    CONSTRAINT wallets_address_unique    UNIQUE (chain_id, address),
-    UNIQUE (id, chain_id),   -- lets transfers prove they share their wallet's chain
+    CONSTRAINT wallets_address_unique    UNIQUE (network_type, address),
+    UNIQUE (id, master_id),   -- lets transfers prove their wallet belongs to their master
 
     -- EVM addresses are stored lower-case, exactly as the watch list and the indexer use
     -- them. (Solana and Stellar addresses are case-sensitive and stored as given.)
@@ -180,25 +160,3 @@ CREATE INDEX wallets_master_idx ON wallets (master_id);
 CREATE INDEX wallets_expiring_idx ON wallets (expires_at) WHERE kind = 'temporary' AND status = 'active';
 
 CREATE TRIGGER wallets_set_updated_at BEFORE UPDATE ON wallets FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-
--- Under a shared key, index N is ONE address and ONE person on every chain: the same
--- wallet seen from several chains. Refuse a wallet that contradicts its siblings.
--- (Allocation hands each index out once, so this guards against hand-written inserts.)
-CREATE FUNCTION wallets_shared_key_consistent() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    IF EXISTS (
-        SELECT 1
-          FROM wallets w
-          JOIN master_wallets wm ON wm.id = w.master_id
-          JOIN master_wallets nm ON nm.id = NEW.master_id AND nm.key_id = wm.key_id
-         WHERE w.derivation_index = NEW.derivation_index
-           AND w.master_id <> NEW.master_id   -- same-master clashes are the unique constraint's job
-           AND (w.address <> NEW.address OR w.owner_ref IS DISTINCT FROM NEW.owner_ref)
-    ) THEN
-        RAISE EXCEPTION 'index % of this key already belongs to a different address or owner on another chain', NEW.derivation_index;
-    END IF;
-    RETURN NEW;
-END $$;
-
-CREATE TRIGGER wallets_shared_key_consistent BEFORE INSERT OR UPDATE OF master_id, derivation_index, address, owner_ref
-    ON wallets FOR EACH ROW EXECUTE FUNCTION wallets_shared_key_consistent();

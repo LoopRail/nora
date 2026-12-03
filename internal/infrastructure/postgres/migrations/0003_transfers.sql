@@ -14,6 +14,7 @@ CREATE TABLE transfers (
     tx_hash          text        NOT NULL CHECK (tx_hash <> ''),
     log_index        integer     NOT NULL CHECK (log_index >= 0),
 
+    master_id        uuid        NOT NULL,   -- the wallet's master, so the chain can be checked against it
     wallet_id        uuid        NOT NULL,
     direction        text        NOT NULL CHECK (direction IN ('incoming', 'outgoing')),
     token            text        NOT NULL CHECK (token <> ''),   -- contract / mint / issuer as configured
@@ -43,9 +44,11 @@ CREATE TABLE transfers (
 
     CONSTRAINT transfers_natural_key UNIQUE (chain_id, tx_hash, log_index),
 
-    -- A transfer is recorded against a wallet on the SAME chain, so a deposit can never be
-    -- credited to a wallet on another chain.
-    CONSTRAINT transfers_wallet_on_same_chain FOREIGN KEY (wallet_id, chain_id) REFERENCES wallets (id, chain_id),
+    -- A transfer is recorded against a wallet, and must be on a chain its master is active
+    -- on. An EVM address is the same on every chain, so a deposit on ANY of the master's
+    -- chains credits the wallet; a transfer on a chain the master does not use is refused.
+    CONSTRAINT transfers_wallet_of_master FOREIGN KEY (wallet_id, master_id) REFERENCES wallets (id, master_id),
+    CONSTRAINT transfers_chain_of_master  FOREIGN KEY (master_id, chain_id)  REFERENCES master_chains (master_id, chain_id),
 
     CONSTRAINT transfers_confirmed_consistent CHECK ((status = 'confirmed') = (confirmed_at IS NOT NULL)),
     CONSTRAINT transfers_dropped_consistent   CHECK ((status = 'dropped')   = (dropped_at   IS NOT NULL)),
@@ -67,7 +70,7 @@ CREATE FUNCTION transfers_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     -- What the chain said never changes once recorded.
     IF NEW.chain_id <> OLD.chain_id OR NEW.tx_hash <> OLD.tx_hash OR NEW.log_index <> OLD.log_index
-       OR NEW.wallet_id <> OLD.wallet_id OR NEW.direction <> OLD.direction
+       OR NEW.wallet_id <> OLD.wallet_id OR NEW.master_id <> OLD.master_id OR NEW.direction <> OLD.direction
        OR NEW.token <> OLD.token OR NEW.symbol <> OLD.symbol
        OR NEW.from_address <> OLD.from_address OR NEW.to_address <> OLD.to_address
        OR NEW.amount <> OLD.amount THEN
