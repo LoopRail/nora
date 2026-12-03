@@ -40,21 +40,35 @@ func wantErr(t *testing.T, err error, substr, what string) {
 	}
 }
 
-// addWallet allocates an index and inserts a wallet in one transaction, the way the
-// application will.
+// masterFor returns a master wallet for a derivation scheme, creating it on first use.
+// For an unknown scheme it returns an id that matches no master.
+func masterFor(pool *pgxpool.Pool, scheme string) string {
+	var id string
+	err := pool.QueryRow(ctx, `INSERT INTO master_wallets (name, network_type, scheme_id, purpose, secret_ref)
+	    SELECT 'test-' || id, network_type, id, 'custody', 'vault://test/' || id FROM derivation_schemes WHERE id = $1
+	    ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING id`, scheme).Scan(&id)
+	if err != nil {
+		return "00000000-0000-0000-0000-000000000000"
+	}
+	return id
+}
+
+// addWallet allocates an index from the scheme's test master and inserts a permanent
+// deposit wallet in one transaction, the way the application will.
 func addWallet(t *testing.T, pool *pgxpool.Pool, owner, network, scheme, address string) (id string, index int) {
 	t.Helper()
+	master := masterFor(pool, scheme)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	if err := tx.QueryRow(ctx, "SELECT allocate_derivation_index($1)", scheme).Scan(&index); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT allocate_derivation_index($1)", master).Scan(&index); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.QueryRow(ctx,
-		`INSERT INTO wallets (owner_ref, network_type, scheme_id, derivation_index, address) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
-		owner, network, scheme, index, address).Scan(&id); err != nil {
+		`INSERT INTO wallets (master_id, owner_ref, network_type, derivation_index, address) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+		master, owner, network, index, address).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -65,8 +79,8 @@ func addWallet(t *testing.T, pool *pgxpool.Pool, owner, network, scheme, address
 
 func insertWallet(pool *pgxpool.Pool, owner, network, scheme string, index int, address string) error {
 	_, err := pool.Exec(ctx,
-		`INSERT INTO wallets (owner_ref, network_type, scheme_id, derivation_index, address) VALUES ($1,$2,$3,$4,$5)`,
-		owner, network, scheme, index, address)
+		`INSERT INTO wallets (master_id, owner_ref, network_type, derivation_index, address) VALUES ($1,$2,$3,$4,$5)`,
+		masterFor(pool, scheme), owner, network, index, address)
 	return err
 }
 
@@ -74,8 +88,7 @@ func insertWallet(pool *pgxpool.Pool, owner, network, scheme string, index int, 
 
 func TestSchema_SeedsTheTwoCurrentSchemes(t *testing.T) {
 	pool := migrated(t)
-	rows, err := pool.Query(ctx, `SELECT s.id, s.network_type, s.path_template, s.is_current, c.next_index
-	                               FROM derivation_schemes s JOIN derivation_counters c ON c.scheme_id = s.id ORDER BY s.id`)
+	rows, err := pool.Query(ctx, `SELECT id, network_type, path_template, is_current FROM derivation_schemes ORDER BY id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,12 +97,11 @@ func TestSchema_SeedsTheTwoCurrentSchemes(t *testing.T) {
 	for rows.Next() {
 		var id, network, path string
 		var current bool
-		var next int64
-		if err := rows.Scan(&id, &network, &path, &current, &next); err != nil {
+		if err := rows.Scan(&id, &network, &path, &current); err != nil {
 			t.Fatal(err)
 		}
-		if !current || next != 0 {
-			t.Errorf("%s: current=%v next_index=%d", id, current, next)
+		if !current {
+			t.Errorf("%s is not current", id)
 		}
 		got[id] = network + " " + path
 	}
@@ -113,23 +125,36 @@ func TestSchema_OnlyOneCurrentSchemePerNetwork(t *testing.T) {
 	wantErr(t, err, "network_type", "an unknown network")
 }
 
-func TestAllocate_HandsOutSequentialIndexes(t *testing.T) {
+func allocate(pool *pgxpool.Pool, master string) (int, error) {
+	var idx int
+	err := pool.QueryRow(ctx, "SELECT allocate_derivation_index($1)", master).Scan(&idx)
+	return idx, err
+}
+
+func TestAllocate_HandsOutSequentialIndexesPerMaster(t *testing.T) {
 	pool := migrated(t)
+	evm := masterFor(pool, "v1-evm")
 	for want := 0; want < 5; want++ {
-		var got int
-		if err := pool.QueryRow(ctx, "SELECT allocate_derivation_index('v1-evm')").Scan(&got); err != nil || got != want {
+		if got, err := allocate(pool, evm); err != nil || got != want {
 			t.Fatalf("allocation %d returned %d, %v", want, got, err)
 		}
 	}
-	var svm int
-	_ = pool.QueryRow(ctx, "SELECT allocate_derivation_index('v1-svm')").Scan(&svm)
-	if svm != 0 {
-		t.Errorf("counters are per scheme: the first SVM index is %d, want 0", svm)
+	// A second master of the same scheme has its own counter, and so does another network's.
+	var second string
+	if err := pool.QueryRow(ctx, `INSERT INTO master_wallets (name, network_type, scheme_id, purpose, secret_ref)
+	    VALUES ('second','evm','v1-evm','treasury','vault://second') RETURNING id`).Scan(&second); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []string{second, masterFor(pool, "v1-svm")} {
+		if got, err := allocate(pool, m); err != nil || got != 0 {
+			t.Errorf("counters are per master: first index = %d, %v; want 0", got, err)
+		}
 	}
 }
 
 func TestAllocate_ConcurrentCallersGetUniqueIndexesWithNoGaps(t *testing.T) {
 	pool := migrated(t)
+	master := masterFor(pool, "v1-evm")
 	const n = 60
 	results := make(chan int, n)
 	var wg sync.WaitGroup
@@ -137,8 +162,8 @@ func TestAllocate_ConcurrentCallersGetUniqueIndexesWithNoGaps(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			var idx int
-			if err := pool.QueryRow(ctx, "SELECT allocate_derivation_index('v1-evm')").Scan(&idx); err != nil {
+			idx, err := allocate(pool, master)
+			if err != nil {
 				t.Error(err)
 				return
 			}
@@ -162,29 +187,58 @@ func TestAllocate_ConcurrentCallersGetUniqueIndexesWithNoGaps(t *testing.T) {
 
 func TestAllocate_ARolledBackWalletReturnsItsIndex(t *testing.T) {
 	pool := migrated(t)
+	master := masterFor(pool, "v1-evm")
 	tx, _ := pool.Begin(ctx)
 	var idx int
-	_ = tx.QueryRow(ctx, "SELECT allocate_derivation_index('v1-evm')").Scan(&idx)
+	_ = tx.QueryRow(ctx, "SELECT allocate_derivation_index($1)", master).Scan(&idx)
 	_ = tx.Rollback(ctx) // the wallet insert failed, say
 
-	var next int
-	if err := pool.QueryRow(ctx, "SELECT allocate_derivation_index('v1-evm')").Scan(&next); err != nil || next != idx {
+	if next, err := allocate(pool, master); err != nil || next != idx {
 		t.Errorf("after a rollback the next index is %d, want %d again (no gaps in issued wallets)", next, idx)
 	}
 }
 
-func TestAllocate_StopsAtTheBIP44LimitAndRejectsUnknownSchemes(t *testing.T) {
+func TestAllocate_StopsAtTheBIP44LimitAndRejectsUnusableMasters(t *testing.T) {
 	pool := migrated(t)
-	if _, err := pool.Exec(ctx, "UPDATE derivation_counters SET next_index = 2147483647 WHERE scheme_id = 'v1-evm'"); err != nil {
+	master := masterFor(pool, "v1-evm")
+	if _, err := pool.Exec(ctx, "UPDATE master_wallets SET next_index = 2147483647 WHERE id = $1", master); err != nil {
 		t.Fatal(err)
 	}
-	var last int
-	if err := pool.QueryRow(ctx, "SELECT allocate_derivation_index('v1-evm')").Scan(&last); err != nil || last != 2147483647 {
+	if last, err := allocate(pool, master); err != nil || last != 2147483647 {
 		t.Fatalf("the last valid index = %d, %v", last, err)
 	}
-	var beyond int
-	wantErr(t, pool.QueryRow(ctx, "SELECT allocate_derivation_index('v1-evm')").Scan(&beyond), "exhausted", "an index past 2^31-1")
-	wantErr(t, pool.QueryRow(ctx, "SELECT allocate_derivation_index('nope')").Scan(&beyond), "unknown scheme", "an unknown scheme")
+	_, err := allocate(pool, master)
+	wantErr(t, err, "exhausted", "an index past 2^31-1")
+
+	_, err = allocate(pool, "00000000-0000-0000-0000-000000000000")
+	wantErr(t, err, "unknown", "an unknown master")
+
+	retired := masterFor(pool, "v1-svm")
+	pool.Exec(ctx, "UPDATE master_wallets SET status='retired' WHERE id=$1", retired)
+	_, err = allocate(pool, retired)
+	wantErr(t, err, "retired", "a retired master")
+}
+
+func TestMasterWallets_Constraints(t *testing.T) {
+	pool := migrated(t)
+	ins := func(name, network, scheme, purpose, ref string) error {
+		_, err := pool.Exec(ctx, `INSERT INTO master_wallets (name, network_type, scheme_id, purpose, secret_ref) VALUES ($1,$2,$3,$4,$5)`, name, network, scheme, purpose, ref)
+		return err
+	}
+	if err := ins("custody-evm", "evm", "v1-evm", "custody", "vault://nora/custody"); err != nil {
+		t.Fatal(err)
+	}
+	// Several masters per network are the point: custody, treasury, settlement.
+	for _, p := range []string{"treasury", "settlement"} {
+		if err := ins("evm-"+p, "evm", "v1-evm", p, "vault://nora/"+p); err != nil {
+			t.Errorf("a %s master must be allowed alongside custody: %v", p, err)
+		}
+	}
+	wantErr(t, ins("custody-evm", "evm", "v1-evm", "custody", "x"), "master_wallets_name_key", "a duplicate name")
+	wantErr(t, ins("m1", "svm", "v1-evm", "custody", "x"), "master_wallets_scheme_matches_network", "an SVM master on an EVM scheme")
+	wantErr(t, ins("m2", "evm", "v1-evm", "hot", "x"), "purpose", "an unknown purpose")
+	wantErr(t, ins("m3", "evm", "v1-evm", "custody", ""), "secret_ref", "an empty secret reference")
+	wantErr(t, ins("", "evm", "v1-evm", "custody", "x"), "name", "an empty name")
 }
 
 // --- wallets ---------------------------------------------------------------------------
@@ -224,10 +278,10 @@ func TestWallets_RejectBadData(t *testing.T) {
 		{"EVM address without 0x", insertWallet(pool, owner(), "evm", "v1-evm", 53, lettered[2:]), "wallets_evm_address_format"},
 		{"duplicate address", insertWallet(pool, owner(), "evm", "v1-evm", 54, evmAddr(1)), "wallets_address_unique"},
 		{"duplicate derivation index", insertWallet(pool, owner(), "evm", "v1-evm", 0, evmAddr(77)), "wallets_derivation_unique"},
-		{"SVM wallet on an EVM scheme", insertWallet(pool, owner(), "svm", "v1-evm", 55, svm), "wallets_scheme_matches_network"},
-		{"EVM wallet on an SVM scheme", insertWallet(pool, owner(), "evm", "v1-svm", 56, evmAddr(78)), "wallets_scheme_matches_network"},
-		{"unknown scheme", insertWallet(pool, owner(), "evm", "v9", 57, evmAddr(79)), "wallets_scheme_matches_network"},
-		{"unknown network", insertWallet(pool, owner(), "bitcoin", "v1-evm", 60, "bc1q"), "wallets_scheme_matches_network"},
+		{"SVM wallet under an EVM master", insertWallet(pool, owner(), "svm", "v1-evm", 55, svm), "wallets_master_matches_network"},
+		{"EVM wallet under an SVM master", insertWallet(pool, owner(), "evm", "v1-svm", 56, evmAddr(78)), "wallets_master_matches_network"},
+		{"unknown master", insertWallet(pool, owner(), "evm", "v9", 57, evmAddr(79)), "wallets_master_matches_network"},
+		{"unknown network", insertWallet(pool, owner(), "bitcoin", "v1-evm", 60, "bc1q"), "wallets_master_matches_network"},
 		{"negative index", insertWallet(pool, owner(), "evm", "v1-evm", -1, evmAddr(80)), "derivation_index"},
 		{"empty owner", insertWallet(pool, "", "evm", "v1-evm", 58, evmAddr(82)), "owner_ref"},
 		{"empty address", insertWallet(pool, owner(), "svm", "v1-svm", 59, ""), "address"},
@@ -237,7 +291,7 @@ func TestWallets_RejectBadData(t *testing.T) {
 	}
 
 	// The column is a 32-bit integer, so 2^31 cannot even be stored: BIP-44's limit is built in.
-	_, err := pool.Exec(ctx, "INSERT INTO wallets (owner_ref, network_type, scheme_id, derivation_index, address) VALUES ('x','evm','v1-evm',2147483648,$1)", evmAddr(81))
+	_, err := pool.Exec(ctx, "INSERT INTO wallets (master_id, owner_ref, network_type, derivation_index, address) VALUES ($1,'x','evm',2147483648,$2)", masterFor(pool, "v1-evm"), evmAddr(81))
 	wantErr(t, err, "out of range", "an index of 2^31")
 	if err := insertWallet(pool, owner(), "evm", "v1-evm", 2147483647, evmAddr(83)); err != nil {
 		t.Errorf("the last valid index (2^31-1) must be storable: %v", err)
@@ -249,25 +303,56 @@ func TestWallets_RejectBadData(t *testing.T) {
 	}
 }
 
-func TestWallets_OneActiveWalletPerOwnerPerNetwork(t *testing.T) {
+func TestWallets_APersonCanHaveManyWalletsFromManyMasters(t *testing.T) {
 	pool := migrated(t)
-	first, _ := addWallet(t, pool, "user-1", "evm", "v1-evm", evmAddr(1))
+	for i := 1; i <= 3; i++ {
+		addWallet(t, pool, "user-1", "evm", "v1-evm", evmAddr(i))
+	}
+	var treasury string
+	pool.QueryRow(ctx, `INSERT INTO master_wallets (name, network_type, scheme_id, purpose, secret_ref)
+	    VALUES ('treasury','evm','v1-evm','treasury','vault://t') RETURNING id`).Scan(&treasury)
+	// The same index under a different master is a different key, so it is allowed.
+	if _, err := pool.Exec(ctx, `INSERT INTO wallets (master_id, owner_ref, network_type, derivation_index, address) VALUES ($1,'user-1','evm',0,$2)`, treasury, evmAddr(10)); err != nil {
+		t.Errorf("index 0 under another master must be allowed: %v", err)
+	}
+	var n int
+	pool.QueryRow(ctx, "SELECT count(*) FROM wallets WHERE owner_ref='user-1'").Scan(&n)
+	if n != 4 {
+		t.Errorf("%d wallets for user-1, want 4", n)
+	}
+}
 
-	wantErr(t, insertWallet(pool, "user-1", "evm", "v1-evm", 10, evmAddr(2)), "wallets_one_active_per_owner_network", "a second active EVM wallet for the same owner")
-	if err := insertWallet(pool, "user-2", "evm", "v1-evm", 11, evmAddr(3)); err != nil {
-		t.Errorf("another owner must be unaffected: %v", err)
+func TestWallets_TemporaryWalletsForSettlementsAndSweeps(t *testing.T) {
+	pool := migrated(t)
+	master := masterFor(pool, "v1-evm")
+	add := func(idx int, addr, owner any, kind, purpose string, expires any) error {
+		_, err := pool.Exec(ctx, `INSERT INTO wallets (master_id, owner_ref, network_type, derivation_index, address, kind, purpose, expires_at)
+		    VALUES ($1,$2,'evm',$3,$4,$5,$6,$7)`, master, owner, idx, addr, kind, purpose, expires)
+		return err
 	}
-	if err := insertWallet(pool, "user-1", "svm", "v1-svm", 12, "7xLk17EQQ5KLDLDe44wCmupJKJjTGd8hs3eSVVhCx932"); err != nil {
-		t.Errorf("the same owner on another network must be allowed: %v", err)
+	soon := time.Now().Add(time.Hour)
+
+	if err := add(0, evmAddr(1), nil, "temporary", "settlement", soon); err != nil {
+		t.Errorf("an ownerless temporary settlement wallet must be allowed: %v", err)
+	}
+	if err := add(1, evmAddr(2), nil, "temporary", "sweep", soon); err != nil {
+		t.Errorf("an ownerless temporary sweep wallet must be allowed: %v", err)
+	}
+	if err := add(2, evmAddr(3), "user-1", "temporary", "deposit", soon); err != nil {
+		t.Errorf("a temporary deposit wallet for a user must be allowed: %v", err)
+	}
+	if err := add(3, evmAddr(4), "user-1", "permanent", "deposit", nil); err != nil {
+		t.Errorf("a permanent deposit wallet must be allowed: %v", err)
 	}
 
-	// Retire the old wallet; a replacement is then allowed.
-	if _, err := pool.Exec(ctx, "UPDATE wallets SET status='retired', retired_at=now() WHERE id=$1", first); err != nil {
-		t.Fatal(err)
-	}
-	if err := insertWallet(pool, "user-1", "evm", "v1-evm", 13, evmAddr(4)); err != nil {
-		t.Errorf("a replacement after retiring must be allowed: %v", err)
-	}
+	wantErr(t, add(4, evmAddr(5), nil, "temporary", "settlement", nil), "wallets_expiry_matches_kind", "a temporary wallet without an expiry")
+	wantErr(t, add(5, evmAddr(6), "u", "permanent", "deposit", soon), "wallets_expiry_matches_kind", "a permanent wallet with an expiry")
+	wantErr(t, add(6, evmAddr(7), nil, "permanent", "sweep", nil), "wallets_purpose_matches_kind", "a permanent sweep wallet")
+	wantErr(t, add(7, evmAddr(8), nil, "permanent", "settlement", nil), "wallets_purpose_matches_kind", "a permanent settlement wallet")
+	wantErr(t, add(8, evmAddr(9), nil, "permanent", "deposit", nil), "wallets_deposit_has_owner", "a deposit wallet nobody owns")
+	wantErr(t, add(9, evmAddr(10), "", "permanent", "deposit", nil), "owner_ref", "an empty owner")
+	wantErr(t, add(10, evmAddr(11), "u", "ephemeral", "deposit", soon), "kind", "an unknown kind")
+	wantErr(t, add(11, evmAddr(12), nil, "temporary", "airdrop", soon), "purpose", "an unknown purpose")
 }
 
 func TestWallets_RetiredStatusAndTimestampMustAgree(t *testing.T) {

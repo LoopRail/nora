@@ -16,11 +16,29 @@ A binary older than the database refuses to run.
 
 | Table | Purpose |
 |---|---|
-| `derivation_schemes` | How addresses derive from the mnemonic (path template per network). One `is_current` scheme per network. Seeded: `v1-evm`, `v1-svm`. |
-| `derivation_counters` | Next free index per scheme. Use `allocate_derivation_index(scheme)` inside the wallet-insert transaction: no duplicates, no gaps, stops at 2^31-1. |
-| `wallets` | Deposit addresses. No secrets. `owner_ref` is the consuming system's opaque user id. One active wallet per owner per network. EVM addresses are lower-case. |
+| `derivation_schemes` | How addresses derive from a master's secret (path template per network). Seeded: `v1-evm`, `v1-svm`. One `is_current` scheme per network (used for new masters). |
+| `master_wallets` | Root wallets. Many are allowed, each with a `purpose` (`custody`, `treasury`, `settlement`), a network, a scheme, a `secret_ref` (a pointer into the vault, never the secret) and its own index counter. |
+| `wallets` | Children derived from exactly one master, on the master's network. A person can have many. `kind` is `permanent` or `temporary`; `purpose` is `deposit`, `settlement` or `sweep`. No secrets. |
 | `wallet_ledger_balances` | Which Blnk balance a wallet's deposits credit, per currency. Several wallets may share one balance. |
 | `transfers` | Every token movement seen, and the durable queue for crediting the ledger. |
+
+## Wallets
+
+```
+master_wallets ──< wallets          (child index is unique per master)
+   custody          permanent deposit wallets      owner required
+   treasury         temporary wallets              expires_at required
+   settlement         purpose: deposit | settlement | sweep
+```
+
+- A child's key is re-derived from `(master secret, derivation_index)`; the database only
+  stores addresses and indexes.
+- Allocate indexes with `allocate_derivation_index(master_id)` inside the wallet-insert
+  transaction: no duplicates, no gaps, stops at 2^31-1, refuses retired masters.
+- Temporary wallets must have an `expires_at`; permanent ones never do. Settlement and sweep
+  wallets are always temporary and may belong to no user (`owner_ref` null); deposit wallets
+  always have an owner.
+- EVM addresses are stored lower-case. An address is unique per network.
 
 ## Transfers
 
@@ -37,9 +55,9 @@ A binary older than the database refuses to run.
 
 ## Decisions worth revisiting
 
-- One active wallet per owner per network (partial unique index).
 - `owner_ref` is opaque text, not a foreign key: nora and the backend have separate databases.
-- The derivation paths use an unhardened coin type, matching existing issued addresses.
+- The v1 derivation paths use an unhardened coin type, matching addresses already issued.
+- Whether a master's address itself is stored (e.g. as a sweep destination) is not modelled yet.
 
 ## Tests
 
