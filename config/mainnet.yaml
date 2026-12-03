@@ -2,8 +2,12 @@ base:
   chain_id: 8453
   network_type: evm
   rpc:
+    # Base's public RPC does not serve JSON-RPC WebSockets (it answers 405) and throttles
+    # eth_getLogs ("request limit reached"), which an indexer cannot work without: it is
+    # fine to try, NOT for production. Use a provider URL here, and add its wss URL for
+    # faster detection (e.g. wss://base-mainnet.g.alchemy.com/v2/<key>).
+    # `nora chains check base` reports both problems.
     http: "https://mainnet.base.org"
-    wss: "wss://mainnet.base.org"
   confirmations: 5
   tokens:
     - symbol: USDC
@@ -15,8 +19,10 @@ arbitrum:
   chain_id: 42161
   network_type: evm
   rpc:
+    # The public Arbitrum RPC has no JSON-RPC WebSocket (wss://arb1.arbitrum.io/ws is a
+    # 404; /feed is the sequencer feed, not JSON-RPC), so this chain polls. Use a
+    # provider's wss URL for faster detection.
     http: "https://arb1.arbitrum.io/rpc"
-    wss: "wss://arb1.arbitrum.io/ws"
   confirmations: 5
   tokens:
     - symbol: USDC
@@ -26,8 +32,11 @@ arbitrum:
 solana:
   chain_id: 800000001 # synthetic id, see consts.ChainIDSolanaMainnet (was 1, which is Ethereum's)
   network_type: svm
+  # The public mainnet-beta endpoint is rate limited, often blocked, and not meant for
+  # production, so this uses Helius (the same HELIUS_API_KEY the testnet config needs).
   rpc:
-    http: "https://api.mainnet-beta.solana.com"
+    http: "https://mainnet.helius-rpc.com/?api-key=${HELIUS_API_KEY:?}"
+    wss: "wss://mainnet.helius-rpc.com/?api-key=${HELIUS_API_KEY:?}"
   confirmations: 32
   tokens:
     - symbol: USDC

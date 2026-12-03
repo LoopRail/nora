@@ -16,18 +16,20 @@ solana_devnet:
   network_type: svm
   rpc:
     http: https://devnet.helius-rpc.com/?api-key=${HELIUS_API_KEY:?}
+    wss: wss://devnet.helius-rpc.com/?api-key=${HELIUS_API_KEY:?}
   confirmations: 32
   tokens:
     - symbol: USDC
       address: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
       decimals: 6
 
-# Celo Sepolia replaced Alfajores. No wss: poll mode is used.
+# Celo Sepolia replaced Alfajores.
 celo_sepolia:
   chain_id: 11142220
   network_type: evm
   rpc:
     http: "https://forno.celo-sepolia.celo-testnet.org"
+    wss: "wss://forno.celo-sepolia.celo-testnet.org/ws"
   confirmations: 5
   tokens:
     - symbol: USDC
