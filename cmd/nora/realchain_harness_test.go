@@ -60,6 +60,10 @@ type indexer struct {
 	registry *persistence.RedisAddressRegistry
 	pub      *pubsub.ChannelPublisher
 
+	// timing and the wait deadline are overridable for slow public networks (live tests).
+	timing  blockchain.Timing
+	timeout time.Duration
+
 	mu     sync.Mutex
 	events []domain.TransferEvent
 	drain  sync.WaitGroup
@@ -70,10 +74,6 @@ type indexer struct {
 
 func newIndexer(t *testing.T, d *devChain, tokens []domain.Token, m mode, confirmations int) *indexer {
 	t.Helper()
-	mr := miniredis.RunT(t)
-	rc := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	t.Cleanup(func() { rc.Close() })
-
 	chain := domain.Chain{
 		Name: "anvil", ChainID: anvilChainID, NetworkType: domain.EVM, Confirmations: confirmations,
 		RPC:    domain.RPC{HTTP: d.HTTPURL},
@@ -82,9 +82,21 @@ func newIndexer(t *testing.T, d *devChain, tokens []domain.Token, m mode, confir
 	if m == modeWS {
 		chain.RPC.WSS = d.WSURL
 	}
+	ix := newIndexerOnChain(t, chain)
+	ix.d = d
+	return ix
+}
+
+// newIndexerOnChain builds the indexing stack for any chain definition, including
+// real public networks.
+func newIndexerOnChain(t *testing.T, chain domain.Chain) *indexer {
+	t.Helper()
+	mr := miniredis.RunT(t)
+	rc := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rc.Close() })
 
 	ix := &indexer{
-		t: t, d: d, chain: chain, rc: rc,
+		t: t, chain: chain, rc: rc, timing: fastTiming, timeout: 10 * time.Second,
 		store:    persistence.NewRedisBlockStore(rc),
 		registry: persistence.NewRedisAddressStore(rc),
 		pub:      pubsub.NewChannelPublisher(1000),
@@ -117,17 +129,20 @@ func (ix *indexer) start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	ix.cancel = cancel
 
-	deps := blockchain.Deps{Watched: ix.registry, Publisher: ix.pub, Store: ix.store, Timing: fastTiming}
+	deps := blockchain.Deps{Watched: ix.registry, Publisher: ix.pub, Store: ix.store, Timing: ix.timing}
 	listener, err := blockchain.NewListener(ix.chain, deps)
 	if err != nil {
 		cancel()
 		ix.t.Fatal(err)
 	}
-	tracker := blockchain.NewConfirmationTracker(ix.chain, ix.store, ix.pub, fastTiming)
+	tracker := blockchain.NewConfirmationTracker(ix.chain, ix.store, ix.pub, ix.timing)
 
-	ix.running.Add(2)
+	ix.running.Add(1)
 	go func() { defer ix.running.Done(); _ = listener.Start(ctx) }()
-	go func() { defer ix.running.Done(); _ = tracker.Start(ctx) }()
+	if tracker != nil { // none for networks whose transactions are final on arrival (Stellar)
+		ix.running.Add(1)
+		go func() { defer ix.running.Done(); _ = tracker.Start(ctx) }()
+	}
 }
 
 // stop shuts the indexer down gracefully, which also flushes the block cursor.
@@ -146,21 +161,21 @@ func (ix *indexer) startAndWaitReady() {
 	ix.t.Helper()
 	ix.start()
 	waitFor(ix.t, 10*time.Second, "the listener to initialise its cursor", func() bool {
-		n, _ := ix.store.LoadLastBlock(context.Background(), anvilChainID)
+		n, _ := ix.store.LoadLastBlock(context.Background(), ix.chain.ChainID)
 		return n > 0
 	})
 }
 
 func (ix *indexer) watch(addr string) {
 	ix.t.Helper()
-	if err := ix.registry.AddAddress(context.Background(), anvilChainID, addr); err != nil {
+	if err := ix.registry.AddAddress(context.Background(), ix.chain.ChainID, addr); err != nil {
 		ix.t.Fatal(err)
 	}
 }
 
 func (ix *indexer) unwatch(addr string) {
 	ix.t.Helper()
-	if err := ix.registry.RemoveAddress(context.Background(), anvilChainID, addr); err != nil {
+	if err := ix.registry.RemoveAddress(context.Background(), ix.chain.ChainID, addr); err != nil {
 		ix.t.Fatal(err)
 	}
 }
@@ -174,7 +189,7 @@ func (ix *indexer) snapshot() []domain.TransferEvent {
 func (ix *indexer) waitEvent(what string, pred func(domain.TransferEvent) bool) domain.TransferEvent {
 	ix.t.Helper()
 	var got domain.TransferEvent
-	waitFor(ix.t, 10*time.Second, what, func() bool {
+	waitFor(ix.t, ix.timeout, what, func() bool {
 		for _, e := range ix.snapshot() {
 			if pred(e) {
 				got = e
@@ -188,7 +203,7 @@ func (ix *indexer) waitEvent(what string, pred func(domain.TransferEvent) bool) 
 
 func (ix *indexer) pendingInStore() []domain.TransferEvent {
 	ix.t.Helper()
-	p, err := ix.store.LoadPending(context.Background(), anvilChainID)
+	p, err := ix.store.LoadPending(context.Background(), ix.chain.ChainID)
 	if err != nil {
 		ix.t.Fatal(err)
 	}
@@ -197,11 +212,11 @@ func (ix *indexer) pendingInStore() []domain.TransferEvent {
 
 func (ix *indexer) waitPendingCount(n int) {
 	ix.t.Helper()
-	waitFor(ix.t, 10*time.Second, "the pending set to reach the expected size", func() bool { return len(ix.pendingInStore()) == n })
+	waitFor(ix.t, ix.timeout, "the pending set to reach the expected size", func() bool { return len(ix.pendingInStore()) == n })
 }
 
 func (ix *indexer) cursor() uint64 {
-	n, err := ix.store.LoadLastBlock(context.Background(), anvilChainID)
+	n, err := ix.store.LoadLastBlock(context.Background(), ix.chain.ChainID)
 	if err != nil {
 		ix.t.Fatal(err)
 	}
