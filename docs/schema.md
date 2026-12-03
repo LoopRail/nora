@@ -141,3 +141,21 @@ records every transfer in Postgres through `TransferRecorder`:
 - At start-up and every 5 minutes the registry is topped up from the wallets in the database.
 - With it on, the indexer refuses to start if the database is unreachable or has pending migrations
   (run `nora db migrate`). With it off, transfers are only logged, as before.
+
+## Crediting the ledger
+
+A confirmed incoming transfer is credited to Blnk by `LedgerCrediter`, which runs inside `nora indexer`
+every 5 seconds when `indexer.store_transfers` and `ledger.enabled` are both on (with the ledger off,
+deposits are stored but not credited, and the indexer logs a warning).
+
+- **Where it goes.** `wallet_ledger_balances` maps a wallet and currency to a Blnk balance id
+  (`WalletRepository.SetLedgerBalance`). The backend creates the balance; nora is told where to credit.
+  A deposit whose wallet has no balance yet waits, and does not hold up other wallets' deposits. A balance
+  cannot be repointed once something has been credited to it.
+- **What is sent.** One transaction from `ledger.deposit_source` (default `@world`) to the balance, for the
+  exact base-unit amount at the token's precision (`10^decimals`), applied immediately (`skip_queue`),
+  with the transfer's `ledger_reference` (`deposit:<chain>:<tx>:<log>`) as the idempotency key.
+- **Safe to retry.** A transfer is marked credited only after Blnk accepted it. If the reply is lost, the next
+  attempt gets a duplicate-reference answer and uses the transaction already there, so a user is never
+  credited twice. A failure stops that pass, is logged and sent to Sentry, and is retried on the next tick.
+- **Several workers** may run at once; each transfer goes to one of them.

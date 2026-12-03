@@ -38,6 +38,10 @@ type LedgerConfig struct {
 
 	// CustomerLedgerID is the id of the ledger customer wallet balances live in.
 	CustomerLedgerID string `yaml:"customer_ledger_id,omitempty"`
+
+	// DepositSource is where deposits are credited from: a balance id or @indicator.
+	// Empty means Blnk's "@world", money from outside the books.
+	DepositSource string `yaml:"deposit_source,omitempty"`
 }
 
 // WalletConfig says where the wallet secrets live. Nothing here is a secret:

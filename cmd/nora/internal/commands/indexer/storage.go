@@ -8,7 +8,9 @@ import (
 	"github.com/LoopRail/nora/cmd/nora/internal/app"
 	"github.com/LoopRail/nora/internal/application"
 	"github.com/LoopRail/nora/internal/domain"
+	"github.com/LoopRail/nora/internal/infrastructure/ledger"
 	"github.com/LoopRail/nora/internal/infrastructure/postgres"
+	"github.com/LoopRail/nora/internal/infrastructure/sentry"
 	"github.com/LoopRail/nora/internal/ports"
 	"github.com/LoopRail/nora/pkg/logger"
 )
@@ -18,11 +20,16 @@ import (
 // net that heals a missed write, not the main path.
 const watchSyncInterval = 5 * time.Minute
 
+// creditInterval is how often confirmed deposits are handed to the ledger.
+const creditInterval = 5 * time.Second
+
 // storage is what the indexer needs from Postgres: somewhere to record transfers and the
 // wallets whose addresses to watch.
 type storage struct {
 	recorder *application.TransferRecorder
 	syncer   *application.WatchListSyncer
+	// crediter is nil when the ledger is disabled: deposits are then stored but not credited.
+	crediter *application.LedgerCrediter
 	close    func()
 }
 
@@ -54,9 +61,23 @@ func openStorage(ctx context.Context, a *app.App, chains map[string]domain.Chain
 	}
 
 	logger.Info("using postgres for transfers", "database", db.RedactedDatabaseURL())
-	return &storage{
-		recorder: application.NewTransferRecorder(postgres.NewTransferStore(pool), chains, application.DefaultRetry),
-		syncer:   application.NewWatchListSyncer(postgres.NewWalletStore(pool), registry, chains),
+	transfers, wallets := postgres.NewTransferStore(pool), postgres.NewWalletStore(pool)
+	st := &storage{
+		recorder: application.NewTransferRecorder(transfers, chains, application.DefaultRetry),
+		syncer:   application.NewWatchListSyncer(wallets, registry, chains),
 		close:    pool.Close,
-	}, nil
+	}
+
+	if !a.Config.Ledger.Enabled {
+		logger.Warn("ledger.enabled is off: confirmed deposits are stored but not credited")
+		return st, nil
+	}
+	client, err := a.Config.OpenLedger()
+	if err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("opening the ledger: %w", err)
+	}
+	st.crediter = application.NewLedgerCrediter(transfers, wallets, ledger.NewBlnk(client, a.Config.Ledger.DepositSource), chains)
+	st.crediter.OnError = func(err error) { sentry.CaptureError(err, map[string]string{"component": "ledger_crediter"}) }
+	return st, nil
 }

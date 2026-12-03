@@ -14,10 +14,13 @@ import (
 
 	"github.com/LoopRail/nora/internal/application"
 	"github.com/LoopRail/nora/internal/domain"
+	"github.com/LoopRail/nora/internal/infrastructure/ledger"
+	"github.com/LoopRail/nora/internal/infrastructure/ledger/ledgertest"
 	"github.com/LoopRail/nora/internal/infrastructure/postgres"
 	"github.com/LoopRail/nora/internal/infrastructure/postgres/pgtest"
 	"github.com/LoopRail/nora/internal/infrastructure/wallet"
 	"github.com/LoopRail/nora/internal/ports"
+	"github.com/LoopRail/nora/pkg/blnk"
 	"github.com/LoopRail/nora/pkg/vault/vaulttest"
 )
 
@@ -32,6 +35,8 @@ type pipeline struct {
 	pool      *pgxpool.Pool
 	svc       *application.WalletService
 	transfers *postgres.TransferStore
+	wallets   *postgres.WalletStore
+	chains    map[string]domain.Chain
 	master    domain.MasterWallet
 }
 
@@ -64,7 +69,8 @@ func newPipeline(t *testing.T, m mode, wrap func(ports.TransferRepository) ports
 	}
 	ix.handle(application.NewTransferRecorder(transfers, chains, application.RetryPolicy{Initial: 10 * time.Millisecond, Max: 50 * time.Millisecond}))
 
-	return &pipeline{t: t, d: d, tk: tk, ix: ix, pool: pool, svc: svc, transfers: postgres.NewTransferStore(pool), master: master}
+	return &pipeline{t: t, d: d, tk: tk, ix: ix, pool: pool, svc: svc, transfers: postgres.NewTransferStore(pool),
+		wallets: postgres.NewWalletStore(pool), chains: chains, master: master}
 }
 
 func (p *pipeline) start() {
@@ -79,7 +85,21 @@ func (p *pipeline) wallet(owner string) domain.Wallet {
 	if err != nil {
 		p.t.Fatal(err)
 	}
+	// The backend owns the ledger balance; nora is told where to credit.
+	if err := p.wallets.SetLedgerBalance(context.Background(), w.ID, "USDC", "bln_"+owner); err != nil {
+		p.t.Fatal(err)
+	}
 	return w
+}
+
+// crediter is the real crediter talking to a fake Blnk server over HTTP.
+func (p *pipeline) crediter(srv *ledgertest.Server) *application.LedgerCrediter {
+	p.t.Helper()
+	c, err := blnk.New(blnk.Config{Host: srv.URL, APIKey: "k", TimeoutSeconds: 5})
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return application.NewLedgerCrediter(p.transfers, p.wallets, ledger.NewBlnk(c, ""), p.chains)
 }
 
 // stored waits for the deposit to be in Postgres and returns it.
@@ -139,17 +159,24 @@ func TestPipeline_ADepositFlowsFromTheChainIntoPostgres(t *testing.T) {
 			t.Errorf("storing events failed: %v", errs)
 		}
 
-		// The ledger hand-off: credited exactly once, with the stable reference.
-		var refs []string
-		credit := func(_ context.Context, tr domain.Transfer) (string, error) {
-			refs = append(refs, tr.LedgerReference)
-			return "txn_1", nil
-		}
-		if n, err := p.transfers.CreditConfirmed(context.Background(), 10, credit); err != nil || n != 1 {
+		// The ledger hand-off: the confirmed deposit is credited once, to the user's balance,
+		// from the outside world, for exactly the amount the chain recorded.
+		blnkSrv := ledgertest.New(t)
+		cr := p.crediter(blnkSrv)
+		if n, err := cr.CreditPending(context.Background()); err != nil || n != 1 {
 			t.Fatalf("credited %d, %v", n, err)
 		}
-		if n, _ := p.transfers.CreditConfirmed(context.Background(), 10, credit); n != 0 || len(refs) != 1 {
-			t.Errorf("a second run credited %d (refs %v)", n, refs)
+		txns := blnkSrv.Transactions()
+		if len(txns) != 1 || txns[0].Source != "@world" || txns[0].Destination != "bln_user-1" || txns[0].Currency != "USDC" ||
+			txns[0].PreciseAmount != "25000000" || txns[0].Precision != 1_000_000 || txns[0].Reference != conf.LedgerReference {
+			t.Fatalf("ledger transactions = %+v", txns)
+		}
+		done := p.stored(logIdx, rcpt.TxHash, domain.TransferConfirmed)
+		if !done.Credited() || done.LedgerTransactionID != txns[0].ID {
+			t.Errorf("the transfer was not marked credited with the ledger's id: %+v", done)
+		}
+		if n, _ := cr.CreditPending(context.Background()); n != 0 || len(blnkSrv.Transactions()) != 1 {
+			t.Errorf("a second run credited %d (ledger has %d transactions)", n, len(blnkSrv.Transactions()))
 		}
 	})
 }
@@ -216,5 +243,32 @@ func TestPipeline_ADatabaseOutageDoesNotLoseADeposit(t *testing.T) {
 	}
 	if errs := p.ix.sinkErrors(); len(errs) != 0 {
 		t.Errorf("the outage was survived, so nothing should be reported as lost: %v", errs)
+	}
+}
+
+// If the ledger answers but the reply is lost, the transfer stays uncredited; the retry finds
+// the transaction the ledger already has, so the user is credited once.
+func TestPipeline_ALostLedgerReplyNeverCreditsTwice(t *testing.T) {
+	p := newPipeline(t, modeWS, nil)
+	w := p.wallet("user-1")
+	p.start()
+	rcpt := p.tk.transfer(devKeys[1], common.HexToAddress(w.Address), usdc(5))
+	p.d.mine(3)
+	p.stored(rcpt.Logs[0].Index, rcpt.TxHash, domain.TransferConfirmed)
+
+	blnkSrv := ledgertest.New(t)
+	blnkSrv.LoseNextReplies(1)
+	cr := p.crediter(blnkSrv)
+	if n, err := cr.CreditPending(context.Background()); err == nil || n != 0 {
+		t.Fatalf("first run: credited %d, err %v; the lost reply must be an error", n, err)
+	}
+	if tr := p.stored(rcpt.Logs[0].Index, rcpt.TxHash, domain.TransferConfirmed); tr.Credited() {
+		t.Fatal("marked credited though the reply never arrived")
+	}
+	if n, err := cr.CreditPending(context.Background()); err != nil || n != 1 {
+		t.Fatalf("retry: credited %d, %v", n, err)
+	}
+	if got := len(blnkSrv.Transactions()); got != 1 {
+		t.Errorf("%d ledger transactions, want exactly 1", got)
 	}
 }

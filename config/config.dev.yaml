@@ -62,6 +62,7 @@ ledger:
   api_key: ${LEDGER_API_KEY:-}
   timeout_seconds: ${LEDGER_TIMEOUT_SECONDS:-30}
   customer_ledger_id: ${LEDGER_CUSTOMER_LEDGER_ID:-}
+  deposit_source: ${LEDGER_DEPOSIT_SOURCE:-@world}  # where deposits are credited from
 
 observability:
   sentry:

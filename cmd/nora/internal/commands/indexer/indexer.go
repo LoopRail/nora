@@ -111,6 +111,10 @@ func run(a *app.App, cmd *cobra.Command) {
 	if st != nil {
 		wg.Add(1)
 		go func() { defer wg.Done(); st.syncer.Run(ctx, watchSyncInterval) }()
+		if st.crediter != nil {
+			wg.Add(1)
+			go func() { defer wg.Done(); st.crediter.Run(ctx, creditInterval) }()
+		}
 	}
 
 	startHealthServer(&wg, ctx, a.Config.Indexer.HealthAddr, store, status, a.Config.Env.Network, a.Config.Env.Environment)
