@@ -16,25 +16,41 @@ A binary older than the database refuses to run.
 
 | Table | Purpose |
 |---|---|
-| `derivation_schemes` | How addresses derive from a master's secret (path template per network). Seeded: `v1-evm`, `v1-svm`. One `is_current` scheme per network (used for new masters). |
-| `master_wallets` | A project's root on **one chain**. Each chain a project uses has its own master, one live master per `(project_ref, chain_id, purpose)` with purpose `custody`, `treasury` or `settlement`. Holds a scheme, a `secret_ref` (a pointer into the vault, never the secret) and its own index counter. |
+| `derivation_schemes` | How addresses derive from a key's secret (path template per network). Seeded: `v1-evm`, `v1-svm`. One `is_current` scheme per network (used for new keys). |
+| `wallet_keys` | One secret (`secret_ref`, a pointer into the vault, never the secret) plus the index counter. `scope` is `shared` or `isolated` (see below). Belongs to a project and a purpose. |
+| `master_wallets` | A project's root on **one chain**, derived from a key. One live master per `(project_ref, chain_id, purpose)`; purpose is `custody`, `treasury` or `settlement`. |
 | `wallets` | Children derived from exactly one master; they live on that master's chain. A person can have many. `kind` is `permanent` or `temporary`; `purpose` is `deposit`, `settlement` or `sweep`. No secrets. |
 | `wallet_ledger_balances` | Which Blnk balance a wallet's deposits credit, per currency. Several wallets may share one balance. |
 | `transfers` | Every token movement seen, and the durable queue for crediting the ledger. |
 
+## Keys: same address across chains, or distinct
+
+Whether a person has the same address on every chain is a choice made per key.
+
+| `scope` | A key serves | Result |
+|---|---|---|
+| `shared` | several chains of one project and purpose (say Base, Celo, Arbitrum) | index N is the **same address on every chain**; a person keeps one address everywhere |
+| `isolated` | exactly one chain | each chain has its own key, so addresses are **distinct** per chain |
+
+- Enforced by the database: an isolated key can have only one master; a master must agree with
+  its key on project, purpose, network and scope; two keys cannot point at the same secret.
+- Under a shared key, allocate an index **once** (`allocate_derivation_index(key_id)`) and create
+  the person's wallet on every chain with that same index, in one transaction. The database
+  refuses a wallet whose index already means a different address or owner on another chain.
+
 ## Wallets
 
 ```
-project + chain ─> master_wallets ──< wallets ──< transfers
-                   custody             permanent (owner required)    same chain,
-                   treasury            temporary (expires_at)        enforced
-                   settlement            purpose: deposit | settlement | sweep
+project ─> wallet_keys ──< master_wallets (one per chain) ──< wallets ──< transfers
+            shared | isolated     custody | treasury | settlement   permanent (owner required)   same chain,
+                                                                     temporary (expires_at)       enforced
+                                                                     purpose: deposit | settlement | sweep
 ```
 
-- A child's key is re-derived from `(master secret, derivation_index)`; the database only
+- A child's key is re-derived from `(key secret, derivation_index)`; the database only
   stores addresses and indexes.
-- Allocate indexes with `allocate_derivation_index(master_id)` inside the wallet-insert
-  transaction: no duplicates, no gaps, stops at 2^31-1, refuses retired masters.
+- Index allocation is per key, inside the wallet-insert transaction: no duplicates, no gaps,
+  stops at 2^31-1, refuses retired keys.
 - Temporary wallets must have an `expires_at`; permanent ones never do. Settlement and sweep
   wallets are always temporary and may belong to no user (`owner_ref` null); deposit wallets
   always have an owner.

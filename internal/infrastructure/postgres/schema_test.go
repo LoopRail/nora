@@ -40,16 +40,58 @@ func wantErr(t *testing.T, err error, substr, what string) {
 	}
 }
 
-// masterFor returns a master wallet for a derivation scheme, creating it on first use.
-// For an unknown scheme it returns an id that matches no master.
+// masterFor returns a master wallet (with its own isolated key) for a derivation scheme,
+// creating it on first use. For an unknown scheme it returns an id that matches no master.
 func masterFor(pool *pgxpool.Pool, scheme string) string {
 	var id string
-	err := pool.QueryRow(ctx, `INSERT INTO master_wallets (name, project_ref, chain_id, network_type, scheme_id, purpose, secret_ref)
-	    SELECT 'test-' || id, 'proj', CASE network_type WHEN 'evm' THEN 8453 WHEN 'svm' THEN 900 ELSE 901 END,
-	           network_type, id, 'custody', 'vault://test/' || id FROM derivation_schemes WHERE id = $1
+	err := pool.QueryRow(ctx, `WITH k AS (
+	        INSERT INTO wallet_keys (secret_ref, network_type, scheme_id, project_ref, purpose, scope)
+	        SELECT 'vault://test/' || id, network_type, id, 'proj', 'custody', 'isolated' FROM derivation_schemes WHERE id = $1
+	        ON CONFLICT (secret_ref) DO UPDATE SET secret_ref = EXCLUDED.secret_ref
+	        RETURNING id, network_type)
+	    INSERT INTO master_wallets (name, key_id, chain_id, network_type, project_ref, purpose, key_scope)
+	    SELECT 'test-' || $1::text, k.id, CASE k.network_type WHEN 'evm' THEN 8453 WHEN 'svm' THEN 900 ELSE 901 END,
+	           k.network_type, 'proj', 'custody', 'isolated' FROM k
 	    ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING id`, scheme).Scan(&id)
 	if err != nil {
 		return "00000000-0000-0000-0000-000000000000"
+	}
+	return id
+}
+
+// newKey inserts a wallet key and returns its id.
+func newKey(pool *pgxpool.Pool, secret, scheme, project, purpose, scope string) (string, error) {
+	var id string
+	err := pool.QueryRow(ctx, `INSERT INTO wallet_keys (secret_ref, network_type, scheme_id, project_ref, purpose, scope)
+	    SELECT $1, network_type, id, $3, $4, $5 FROM derivation_schemes WHERE id = $2 RETURNING id`,
+		secret, scheme, project, purpose, scope).Scan(&id)
+	return id, err
+}
+
+// newMaster inserts a master on a chain for a key, copying the key's own fields as the
+// application will.
+func newMaster(pool *pgxpool.Pool, name string, chain int, key string) (string, error) {
+	var id string
+	err := pool.QueryRow(ctx, `INSERT INTO master_wallets (name, key_id, chain_id, network_type, project_ref, purpose, key_scope)
+	    SELECT $1, id, $2, network_type, project_ref, purpose, scope FROM wallet_keys WHERE id = $3 RETURNING id`,
+		name, chain, key).Scan(&id)
+	return id, err
+}
+
+func mustMaster(t *testing.T, pool *pgxpool.Pool, name string, chain int, key string) string {
+	t.Helper()
+	id, err := newMaster(pool, name, chain, key)
+	if err != nil {
+		t.Fatalf("master %s: %v", name, err)
+	}
+	return id
+}
+
+func mustKey(t *testing.T, pool *pgxpool.Pool, secret, scheme, project, purpose, scope string) string {
+	t.Helper()
+	id, err := newKey(pool, secret, scheme, project, purpose, scope)
+	if err != nil {
+		t.Fatalf("key %s: %v", secret, err)
 	}
 	return id
 }
@@ -64,7 +106,7 @@ func addWallet(t *testing.T, pool *pgxpool.Pool, owner, network, scheme, address
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	if err := tx.QueryRow(ctx, "SELECT allocate_derivation_index($1)", master).Scan(&index); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT allocate_derivation_index(key_id) FROM master_wallets WHERE id = $1", master).Scan(&index); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.QueryRow(ctx,
@@ -128,11 +170,11 @@ func TestSchema_OnlyOneCurrentSchemePerNetwork(t *testing.T) {
 
 func allocate(pool *pgxpool.Pool, master string) (int, error) {
 	var idx int
-	err := pool.QueryRow(ctx, "SELECT allocate_derivation_index($1)", master).Scan(&idx)
+	err := pool.QueryRow(ctx, "SELECT allocate_derivation_index(key_id) FROM master_wallets WHERE id = $1", master).Scan(&idx)
 	return idx, err
 }
 
-func TestAllocate_HandsOutSequentialIndexesPerMaster(t *testing.T) {
+func TestAllocate_HandsOutSequentialIndexesPerKey(t *testing.T) {
 	pool := migrated(t)
 	evm := masterFor(pool, "v1-evm")
 	for want := 0; want < 5; want++ {
@@ -141,14 +183,10 @@ func TestAllocate_HandsOutSequentialIndexesPerMaster(t *testing.T) {
 		}
 	}
 	// A second master of the same scheme has its own counter, and so does another network's.
-	var second string
-	if err := pool.QueryRow(ctx, `INSERT INTO master_wallets (name, project_ref, chain_id, network_type, scheme_id, purpose, secret_ref)
-	    VALUES ('second','proj',8453,'evm','v1-evm','treasury','vault://second') RETURNING id`).Scan(&second); err != nil {
-		t.Fatal(err)
-	}
+	second := mustMaster(t, pool, "second", 8453, mustKey(t, pool, "vault://second", "v1-evm", "proj", "treasury", "isolated"))
 	for _, m := range []string{second, masterFor(pool, "v1-svm")} {
 		if got, err := allocate(pool, m); err != nil || got != 0 {
-			t.Errorf("counters are per master: first index = %d, %v; want 0", got, err)
+			t.Errorf("counters are per key: first index = %d, %v; want 0", got, err)
 		}
 	}
 }
@@ -191,7 +229,7 @@ func TestAllocate_ARolledBackWalletReturnsItsIndex(t *testing.T) {
 	master := masterFor(pool, "v1-evm")
 	tx, _ := pool.Begin(ctx)
 	var idx int
-	_ = tx.QueryRow(ctx, "SELECT allocate_derivation_index($1)", master).Scan(&idx)
+	_ = tx.QueryRow(ctx, "SELECT allocate_derivation_index(key_id) FROM master_wallets WHERE id = $1", master).Scan(&idx)
 	_ = tx.Rollback(ctx) // the wallet insert failed, say
 
 	if next, err := allocate(pool, master); err != nil || next != idx {
@@ -199,10 +237,10 @@ func TestAllocate_ARolledBackWalletReturnsItsIndex(t *testing.T) {
 	}
 }
 
-func TestAllocate_StopsAtTheBIP44LimitAndRejectsUnusableMasters(t *testing.T) {
+func TestAllocate_StopsAtTheBIP44LimitAndRejectsUnusableKeys(t *testing.T) {
 	pool := migrated(t)
 	master := masterFor(pool, "v1-evm")
-	if _, err := pool.Exec(ctx, "UPDATE master_wallets SET next_index = 2147483647 WHERE id = $1", master); err != nil {
+	if _, err := pool.Exec(ctx, "UPDATE wallet_keys SET next_index = 2147483647 WHERE id = (SELECT key_id FROM master_wallets WHERE id = $1)", master); err != nil {
 		t.Fatal(err)
 	}
 	if last, err := allocate(pool, master); err != nil || last != 2147483647 {
@@ -211,52 +249,154 @@ func TestAllocate_StopsAtTheBIP44LimitAndRejectsUnusableMasters(t *testing.T) {
 	_, err := allocate(pool, master)
 	wantErr(t, err, "exhausted", "an index past 2^31-1")
 
-	_, err = allocate(pool, "00000000-0000-0000-0000-000000000000")
-	wantErr(t, err, "unknown", "an unknown master")
+	var idx int
+	wantErr(t, pool.QueryRow(ctx, "SELECT allocate_derivation_index('00000000-0000-0000-0000-000000000000')").Scan(&idx), "unknown", "an unknown key")
 
 	retired := masterFor(pool, "v1-svm")
-	pool.Exec(ctx, "UPDATE master_wallets SET status='retired' WHERE id=$1", retired)
+	pool.Exec(ctx, "UPDATE wallet_keys SET status='retired' WHERE id = (SELECT key_id FROM master_wallets WHERE id = $1)", retired)
 	_, err = allocate(pool, retired)
-	wantErr(t, err, "retired", "a retired master")
+	wantErr(t, err, "retired", "a retired key")
+}
+
+func TestWalletKeys_Constraints(t *testing.T) {
+	pool := migrated(t)
+	_, err := newKey(pool, "vault://a", "v1-evm", "acme", "custody", "shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = newKey(pool, "vault://a", "v1-evm", "acme", "custody", "shared")
+	wantErr(t, err, "wallet_keys_secret_ref_key", "two keys pointing at one secret (that would silently share addresses)")
+	_, err = newKey(pool, "", "v1-evm", "acme", "custody", "shared")
+	wantErr(t, err, "secret_ref", "an empty secret reference")
+	_, err = newKey(pool, "vault://b", "v1-evm", "", "custody", "shared")
+	wantErr(t, err, "project_ref", "an empty project")
+	_, err = newKey(pool, "vault://c", "v1-evm", "acme", "hot", "shared")
+	wantErr(t, err, "purpose", "an unknown purpose")
+	_, err = newKey(pool, "vault://d", "v1-evm", "acme", "custody", "global")
+	wantErr(t, err, "scope", "an unknown scope")
+	_, err = newKey(pool, "vault://e", "no-such", "acme", "custody", "shared")
+	if err == nil {
+		t.Error("an unknown scheme must not produce a key")
+	}
 }
 
 func TestMasterWallets_Constraints(t *testing.T) {
 	pool := migrated(t)
-	ins := func(name, project string, chain int, network, scheme, purpose, ref string) error {
-		_, err := pool.Exec(ctx, `INSERT INTO master_wallets (name, project_ref, chain_id, network_type, scheme_id, purpose, secret_ref) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-			name, project, chain, network, scheme, purpose, ref)
+	custody := mustKey(t, pool, "vault://acme/custody", "v1-evm", "acme", "custody", "isolated")
+	mustMaster(t, pool, "acme-base-custody", 8453, custody)
+
+	// A project can run a custody, a treasury and a settlement master on the same chain.
+	for _, p := range []string{"treasury", "settlement"} {
+		mustMaster(t, pool, "acme-base-"+p, 8453, mustKey(t, pool, "vault://acme/"+p, "v1-evm", "acme", p, "isolated"))
+	}
+	mustMaster(t, pool, "globex-base-custody", 8453, mustKey(t, pool, "vault://globex", "v1-evm", "globex", "custody", "isolated"))
+
+	_, err := newMaster(pool, "dup", 8453, mustKey(t, pool, "vault://acme/custody-2", "v1-evm", "acme", "custody", "isolated"))
+	wantErr(t, err, "master_wallets_one_active", "a second live custody master for the same project and chain")
+	_, err = newMaster(pool, "acme-base-custody", 10, mustKey(t, pool, "vault://acme/custody-3", "v1-evm", "acme", "custody", "isolated"))
+	wantErr(t, err, "master_wallets_name_key", "a duplicate name")
+
+	// A master must agree with its key about project, purpose, network and scope.
+	k := mustKey(t, pool, "vault://acme/k", "v1-evm", "acme", "custody", "shared")
+	raw := func(name, key, network, project, purpose, scope string) error {
+		_, err := pool.Exec(ctx, `INSERT INTO master_wallets (name, key_id, chain_id, network_type, project_ref, purpose, key_scope) VALUES ($1,$2,77,$3,$4,$5,$6)`,
+			name, key, network, project, purpose, scope)
 		return err
 	}
-	if err := ins("acme-base-custody", "acme", 8453, "evm", "v1-evm", "custody", "vault://acme/base"); err != nil {
-		t.Fatal(err)
-	}
-	// Each chain gets its own master, and a chain can have one per purpose.
-	if err := ins("acme-celo-custody", "acme", 42220, "evm", "v1-evm", "custody", "vault://acme/celo"); err != nil {
-		t.Errorf("a master on another chain must be allowed: %v", err)
-	}
-	for _, p := range []string{"treasury", "settlement"} {
-		if err := ins("acme-base-"+p, "acme", 8453, "evm", "v1-evm", p, "vault://acme/"+p); err != nil {
-			t.Errorf("a %s master must be allowed alongside custody: %v", p, err)
-		}
-	}
-	if err := ins("globex-base-custody", "globex", 8453, "evm", "v1-evm", "custody", "vault://globex/base"); err != nil {
-		t.Errorf("another project on the same chain must be allowed: %v", err)
-	}
-
-	wantErr(t, ins("dup", "acme", 8453, "evm", "v1-evm", "custody", "x"), "master_wallets_one_active", "a second live custody master for the same project and chain")
-	wantErr(t, ins("acme-base-custody", "acme", 10, "evm", "v1-evm", "custody", "x"), "master_wallets_name_key", "a duplicate name")
-	wantErr(t, ins("m1", "p", 900, "svm", "v1-evm", "custody", "x"), "master_wallets_scheme_matches_network", "an SVM master on an EVM scheme")
-	wantErr(t, ins("m2", "p", 1, "evm", "v1-evm", "hot", "x"), "purpose", "an unknown purpose")
-	wantErr(t, ins("m3", "p", 1, "evm", "v1-evm", "custody", ""), "secret_ref", "an empty secret reference")
-	wantErr(t, ins("m4", "", 1, "evm", "v1-evm", "custody", "x"), "project_ref", "an empty project")
-	wantErr(t, ins("", "p", 1, "evm", "v1-evm", "custody", "x"), "name", "an empty name")
+	wantErr(t, raw("x1", k, "evm", "globex", "custody", "shared"), "master_wallets_matches_key", "a master using another project's key")
+	wantErr(t, raw("x2", k, "evm", "acme", "treasury", "shared"), "master_wallets_matches_key", "a master using a key of another purpose")
+	wantErr(t, raw("x3", k, "svm", "acme", "custody", "shared"), "master_wallets_matches_key", "an SVM master on an EVM key")
+	wantErr(t, raw("x4", k, "evm", "acme", "custody", "isolated"), "master_wallets_matches_key", "a master misdescribing its key's scope")
+	wantErr(t, raw("x5", "00000000-0000-0000-0000-000000000000", "evm", "acme", "custody", "shared"), "master_wallets_matches_key", "a master with no key")
 
 	// Retiring a master frees its slot for a replacement (a key rotation).
 	if _, err := pool.Exec(ctx, "UPDATE master_wallets SET status='retired' WHERE name='acme-base-custody'"); err != nil {
 		t.Fatal(err)
 	}
-	if err := ins("acme-base-custody-2", "acme", 8453, "evm", "v1-evm", "custody", "vault://acme/base-2"); err != nil {
+	if _, err := newMaster(pool, "acme-base-custody-2", 8453, mustKey(t, pool, "vault://acme/rotated", "v1-evm", "acme", "custody", "isolated")); err != nil {
 		t.Errorf("a replacement after retiring must be allowed: %v", err)
+	}
+}
+
+func TestKeyScope_SharedKeysServeManyChains_IsolatedKeysServeOne(t *testing.T) {
+	pool := migrated(t)
+
+	// Shared: one key, a master on each chain. The person has one address on all of them.
+	shared := mustKey(t, pool, "vault://acme/shared", "v1-evm", "acme", "custody", "shared")
+	for name, chain := range map[string]int{"base": 8453, "celo": 42220, "arbitrum": 42161} {
+		if _, err := newMaster(pool, "acme-"+name, chain, shared); err != nil {
+			t.Errorf("a shared key must serve %s: %v", name, err)
+		}
+	}
+
+	// Isolated: a second chain on the same key is refused, so addresses stay distinct.
+	isolated := mustKey(t, pool, "vault://acme/isolated", "v1-evm", "globex", "custody", "isolated")
+	mustMaster(t, pool, "globex-base", 8453, isolated)
+	_, err := newMaster(pool, "globex-celo", 42220, isolated)
+	wantErr(t, err, "master_wallets_isolated_key_unique", "an isolated key serving a second chain")
+	// ...and each chain gets its own key and so its own addresses.
+	if _, err := newMaster(pool, "globex-celo", 42220, mustKey(t, pool, "vault://globex/celo", "v1-evm", "globex", "custody", "isolated")); err != nil {
+		t.Errorf("a separate key for the second chain: %v", err)
+	}
+
+	// A shared key cannot serve a different project or purpose (checked by the master's key FK).
+	_, err = pool.Exec(ctx, `INSERT INTO master_wallets (name, key_id, chain_id, network_type, project_ref, purpose, key_scope) VALUES ('leak',$1,10,'evm','globex','custody','shared')`, shared)
+	wantErr(t, err, "master_wallets_matches_key", "a shared key leaking into another project")
+}
+
+func TestKeyScope_APersonKeepsOneAddressAcrossChainsOfASharedKey(t *testing.T) {
+	pool := migrated(t)
+	shared := mustKey(t, pool, "vault://acme/shared", "v1-evm", "acme", "custody", "shared")
+	base := mustMaster(t, pool, "acme-base", 8453, shared)
+	celo := mustMaster(t, pool, "acme-celo", 42220, shared)
+
+	// What the application does for a new person: allocate once, create the wallet on every chain.
+	tx, _ := pool.Begin(ctx)
+	var idx int
+	if err := tx.QueryRow(ctx, "SELECT allocate_derivation_index($1)", shared).Scan(&idx); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []struct {
+		master string
+		chain  int
+	}{{base, 8453}, {celo, 42220}} {
+		if _, err := tx.Exec(ctx, `INSERT INTO wallets (master_id, chain_id, owner_ref, network_type, derivation_index, address) VALUES ($1,$2,'user-1','evm',$3,$4)`,
+			m.master, m.chain, idx, evmAddr(100)); err != nil {
+			t.Fatalf("the same index and address on chain %d must be allowed: %v", m.chain, err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// The next person gets the next index, on both chains.
+	var next int
+	pool.QueryRow(ctx, "SELECT allocate_derivation_index($1)", shared).Scan(&next)
+	if next != idx+1 {
+		t.Errorf("next index = %d, want %d", next, idx+1)
+	}
+
+	ins := func(master string, chain int, owner string, index int, addr string) error {
+		_, err := pool.Exec(ctx, `INSERT INTO wallets (master_id, chain_id, owner_ref, network_type, derivation_index, address) VALUES ($1,$2,$3,'evm',$4,$5)`, master, chain, owner, index, addr)
+		return err
+	}
+	// The same index cannot mean a different address, or a different person, on another chain.
+	wantErr(t, ins(celo, 42220, "user-1", idx, evmAddr(999)), "different address or owner", "index reused with another address")
+	pool.Exec(ctx, "DELETE FROM wallets WHERE master_id=$1", celo)
+	wantErr(t, ins(celo, 42220, "user-2", idx, evmAddr(100)), "different address or owner", "index reused for another person")
+	if err := ins(celo, 42220, "user-1", idx, evmAddr(100)); err != nil {
+		t.Errorf("the original pairing is still fine: %v", err)
+	}
+}
+
+func TestKeyScope_IsolatedChainsHaveIndependentIndexes(t *testing.T) {
+	pool := migrated(t)
+	a := mustMaster(t, pool, "base", 8453, mustKey(t, pool, "vault://base", "v1-evm", "acme", "custody", "isolated"))
+	b := mustMaster(t, pool, "celo", 42220, mustKey(t, pool, "vault://celo", "v1-evm", "acme", "custody", "isolated"))
+	for _, m := range []string{a, b} {
+		if got, err := allocate(pool, m); err != nil || got != 0 {
+			t.Errorf("each isolated key starts at 0: %d, %v", got, err)
+		}
 	}
 }
 
@@ -327,9 +467,7 @@ func TestWallets_APersonCanHaveManyWalletsFromManyMasters(t *testing.T) {
 	for i := 1; i <= 3; i++ {
 		addWallet(t, pool, "user-1", "evm", "v1-evm", evmAddr(i))
 	}
-	var treasury string
-	pool.QueryRow(ctx, `INSERT INTO master_wallets (name, project_ref, chain_id, network_type, scheme_id, purpose, secret_ref)
-	    VALUES ('treasury','proj',8453,'evm','v1-evm','treasury','vault://t') RETURNING id`).Scan(&treasury)
+	treasury := mustMaster(t, pool, "treasury", 8453, mustKey(t, pool, "vault://t", "v1-evm", "proj", "treasury", "isolated"))
 	// The same index under a different master is a different key, so it is allowed.
 	if _, err := pool.Exec(ctx, `INSERT INTO wallets (master_id, chain_id, owner_ref, network_type, derivation_index, address) VALUES ($1,8453,'user-1','evm',0,$2)`, treasury, evmAddr(10)); err != nil {
 		t.Errorf("index 0 under another master must be allowed: %v", err)
@@ -471,9 +609,8 @@ func TestTransfers_TheSameTransferIsRecordedOnce(t *testing.T) {
 		t.Error("another log in the same transaction is a different transfer")
 	}
 	// The same hash on another chain is a different transfer (recorded against a wallet there).
-	var celoMaster, celoWallet string
-	pool.QueryRow(ctx, `INSERT INTO master_wallets (name, project_ref, chain_id, network_type, scheme_id, purpose, secret_ref)
-	    VALUES ('celo','proj',42220,'evm','v1-evm','custody','vault://celo') RETURNING id`).Scan(&celoMaster)
+	celoMaster := mustMaster(t, pool, "celo", 42220, mustKey(t, pool, "vault://celo", "v1-evm", "proj", "custody", "isolated"))
+	var celoWallet string
 	pool.QueryRow(ctx, `INSERT INTO wallets (master_id, chain_id, owner_ref, network_type, derivation_index, address)
 	    VALUES ($1,42220,'user-1','evm',0,$2) RETURNING id`, celoMaster, evmAddr(500)).Scan(&celoWallet)
 	if n, err := insertTransfer(pool, celoWallet, tr{chain: 42220, tx: "0xabc", log: 0}); n != 1 || err != nil {
@@ -716,9 +853,7 @@ func TestWallets_ChildrenLiveOnTheirMastersChain(t *testing.T) {
 	}
 
 	// An address is unique per chain: the same string on another chain is another wallet.
-	var other string
-	pool.QueryRow(ctx, `INSERT INTO master_wallets (name, project_ref, chain_id, network_type, scheme_id, purpose, secret_ref)
-	    VALUES ('other','proj',42220,'evm','v1-evm','custody','vault://o') RETURNING id`).Scan(&other)
+	other := mustMaster(t, pool, "other", 42220, mustKey(t, pool, "vault://o", "v1-evm", "proj", "custody", "isolated"))
 	if _, err := pool.Exec(ctx, `INSERT INTO wallets (master_id, chain_id, owner_ref, network_type, derivation_index, address) VALUES ($1,42220,'u','evm',0,$2)`, other, evmAddr(1)); err != nil {
 		t.Errorf("the same address on another chain must be allowed: %v", err)
 	}
