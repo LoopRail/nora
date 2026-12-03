@@ -73,6 +73,7 @@ nora [command] [-c config.yaml] [--infisical]
 | `nora watch rm <chain_id> <address>` | Stop watching an address. |
 | `nora wallet address` | Read the master wallet from Vault and print its address (never the key). Needs no Redis. |
 | `nora ledger check` | Verify the Blnk connection, API key and customer ledger. Needs no Redis. |
+| `nora chains check [chain...]` | Verify every configured chain (or the named ones) against its **live network**: the RPC answers and is the right network, each token exists with the configured decimals, the WebSocket works. Exits non-zero on failure. Needs no Redis. |
 | `nora api` | Not implemented yet. |
 
 Global flags: `-c/--config` (default `config/config.dev.yaml`) and `--infisical`
@@ -184,6 +185,44 @@ renames that state to `800000001` (`persistence.MigrateChainID`). It only does
 so when the new id is configured and `1` is not, never clobbers existing data,
 and is safe to re-run.
 
+### Setting up and checking a chain
+
+Run `nora chains check` after changing any chain's endpoints or tokens. It catches the
+mistakes that otherwise show up as an indexer that quietly sees nothing:
+
+```
+$ nora chains check -c config/config.prod.yaml
+base (evm, chain 8453)
+  ok    chain id     8453
+  ok    token USDC   0x8335..., 6 decimals
+  WARN  websocket    none configured: the indexer will poll ...
+solana (svm, chain 800000001)
+  ok    cluster      genesis 5eykt4Us...
+  ok    token USDC   EPjFWdd5..., 6 decimals
+```
+
+- **EVM**: the node's chain id matches the config, the token address has contract code and
+  `decimals()` equals the configured decimals, and the WebSocket connects. For an event
+  emitter (Arc) it confirms recent `Transfer` logs exist.
+- **Solana**: the cluster's genesis hash matches the chain id (devnet and mainnet cannot be
+  mixed up), the mint exists, is owned by the classic token program (Token-2022 is not
+  supported) and has the configured decimals.
+- **Stellar**: Horizon's network passphrase matches the chain id, and the asset exists for
+  that issuer.
+
+All ten shipped chains were verified against their real networks this way. What that found:
+public Base and Arbitrum RPCs do **not** serve JSON-RPC WebSockets (the old config pointed
+at URLs that answer 405/404, so those chains polled nothing; they are now configured to
+poll), and Solana's public mainnet endpoint is rate limited and often blocked, so mainnet
+now uses Helius like devnet (`HELIUS_API_KEY` is required for the prod config).
+
+`chains check` also runs a tiny `eth_getLogs`, the one call an indexer cannot work without.
+**Base's public RPC throttles it** (`request limit reached`), so use a provider URL for Base
+in production. Celo, Arbitrum and Arc's public endpoints answer it fine.
+
+If a WebSocket is configured but down, the indexer keeps scanning over HTTP while it
+retries, so it costs latency, not missed deposits.
+
 ### Per-chain notes
 
 - **Arc**: USDC is the native gas token. A plain native send logs only from the
@@ -251,7 +290,7 @@ Sections: `env`, `server`, `chain`, `indexer`, `storage` (redis, database, vault
 | Server / indexer | `SERVER_HOST`, `SERVER_PORT`, `INDEXER_HEALTH_ADDR` (`:9090`), `INDEXER_LOG_LEVEL` (`info`), `INDEXER_LOG_JSON` |
 | Redis | `REDIS_HOST`, `REDIS_PORT`, `REDIS_EXTERNAL_ADDR` |
 | Postgres | `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_EXTERNAL_ADDR` |
-| Chain RPC | `HELIUS_API_KEY` (testnet Solana devnet) |
+| Chain RPC | `HELIUS_API_KEY` (Solana devnet **and** mainnet: required) |
 | Vault | `VAULT_ENABLED`, `VAULT_ADDRESS`, `VAULT_TOKEN`, `VAULT_MOUNT`, `VAULT_KV_VERSION`, `VAULT_NAMESPACE`, `VAULT_CACERT`, `VAULT_TIMEOUT_SECONDS`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`, `VAULT_APPROLE_MOUNT` |
 | Master wallet | `MASTER_WALLET_SECRET_PATH`, `MASTER_WALLET_PRIVATE_KEY_FIELD`, `MASTER_WALLET_MNEMONIC_FIELD` |
 | Ledger | `LEDGER_ENABLED`, `LEDGER_HOST`, `LEDGER_API_KEY`, `LEDGER_TIMEOUT_SECONDS`, `LEDGER_CUSTOMER_LEDGER_ID` |
@@ -552,7 +591,17 @@ stores react to them. Scenarios (each in WebSocket and poll mode where relevant)
   while the indexer is running are picked up without a restart
 - the whole `nora indexer` command with production timings
 
-They need `anvil` on `PATH` (or `~/.foundry/bin`, or `$NORA_ANVIL`) and skip
+Beyond local chains, **live tests** replay *real* transfers from the public networks through
+the actual listeners and trackers and compare against an independent read of the same data
+(Arc, Celo, Base and Arbitrum token logs including Arc's 18-decimal emitter, real Solana devnet
+USDC transfers including `getSignatureStatuses` confirmation, real Stellar testnet payments).
+They are read-only and off by default:
+
+```bash
+NORA_LIVE=1 go test ./cmd/nora -run TestLive -v     # needs internet (and HELIUS_API_KEY for Solana)
+```
+
+The EVM real-chain tests need `anvil` on `PATH` (or `~/.foundry/bin`, or `$NORA_ANVIL`) and skip
 themselves when it is missing or with `go test -short`. The contracts are in
 `cmd/nora/testdata/contracts` (compiled output is committed, so no `solc` is needed).
 Solana and Stellar have no equivalent local node here, so they rely on the
