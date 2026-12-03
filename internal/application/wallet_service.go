@@ -189,43 +189,9 @@ func (s *WalletService) RetireWallet(ctx context.Context, walletID string) error
 	return nil
 }
 
-// SyncWatchList makes sure every address that should be watched is in the registry, on
-// every configured chain, and returns how many it added. Run it when the indexer starts
-// and now and then: it heals any registry write that failed. It only adds. Addresses
-// someone registered by hand (`nora watch`) are left alone.
+// SyncWatchList is WatchListSyncer.Sync, for callers that already hold the service.
 func (s *WalletService) SyncWatchList(ctx context.Context) (int, error) {
-	names := make([]string, 0, len(s.chains))
-	for n := range s.chains {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-
-	added := 0
-	var errs []error
-	for _, name := range names {
-		chain := s.chains[name]
-		want, err := s.wallets.WatchAddresses(ctx, chain.ChainID)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("chain %s: %w", name, err))
-			continue
-		}
-		for _, addr := range want {
-			has, err := s.registry.HasAddress(ctx, chain.ChainID, addr)
-			if err != nil {
-				errs = append(errs, fmt.Errorf("chain %s: %w", name, err))
-				break
-			}
-			if has {
-				continue
-			}
-			if err := s.registry.AddAddress(ctx, chain.ChainID, addr); err != nil {
-				errs = append(errs, fmt.Errorf("chain %s: %w", name, err))
-				break
-			}
-			added++
-		}
-	}
-	return added, errors.Join(errs...)
+	return NewWatchListSyncer(s.wallets, s.registry, s.chains).Sync(ctx)
 }
 
 // resolveChain finds a configured chain by name or chain id and checks it belongs to the
