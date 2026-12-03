@@ -75,3 +75,30 @@ project ─> master_wallets ──< master_chains   (chains it is active on)
 Schema tests run against a real Postgres started with podman or docker (first test that needs
 one starts it), or the server in `NORA_TEST_DATABASE_URL`. They skip when neither exists and
 under `-short`.
+
+## Repositories
+
+The application talks to Postgres through two ports (`internal/ports`), implemented in
+`internal/infrastructure/postgres`: `WalletRepository` (`WalletStore`) and
+`TransferRepository` (`TransferStore`). Errors are domain errors (`internal/domain/errors.go`),
+matched with `errors.Is`.
+
+- **Creating a wallet** allocates the index, calls your `AddressDeriver`, and inserts, in one
+  transaction. The repository never sees a key; if the deriver or the insert fails, the index is
+  handed back. EVM addresses are stored lower-case.
+- **`Record` is idempotent.** Report the same transfer any number of times (live feed, gap fill,
+  restart, concurrent workers): the first call creates it, the rest change nothing. It also
+  promotes pending to confirmed, never the reverse, and brings a dropped transfer back to pending
+  when it is seen again after a re-org. A report that contradicts the recorded one (different
+  amount, recipient or token) is refused with `ErrTransferMismatch`.
+- **Two refusals to watch for.** `ErrUnknownWallet` means the address is not ours.
+  `ErrChainNotActive` means it is ours but its master is not active on that chain: something is
+  watching a chain nobody enabled. Log it loudly; do not swallow it.
+- **`CreditConfirmed`** hands confirmed, uncredited incoming transfers to a callback, oldest first.
+  Workers can run in parallel (each transfer goes to one). The callback must send
+  `Transfer.LedgerReference` to the ledger as its idempotency key, so a retry after a crash can
+  never credit twice. It stops at the first failure and leaves that transfer to be retried.
+- `WatchAddresses(chainID)` lists what to watch on a chain, for the indexer's address registry.
+
+Custom tokens will build on this: `transfers` already stores the token contract and symbol, so
+tracking another token needs configuration, not a schema change.
