@@ -102,3 +102,28 @@ matched with `errors.Is`.
 
 Custom tokens will build on this: `transfers` already stores the token contract and symbol, so
 tracking another token needs configuration, not a schema change.
+
+## API errors
+
+Every API error has one JSON shape, so a client handles errors in one place:
+
+```json
+{"error": {"code": "not_found", "message": "master wallet 7f3a...", "request_id": "..."}}
+```
+
+`code` is stable (for programs), `message` is for people, `request_id` echoes `X-Request-Id`.
+The mapping from domain errors lives in `internal/infrastructure/http/apierror.go`:
+
+| Domain error | Status | Code |
+|---|---|---|
+| `ErrInvalid` | 400 | `invalid_request` |
+| `ErrNotFound`, `ErrUnknownWallet` | 404 | `not_found`, `unknown_wallet` |
+| `ErrAlreadyExists`, `ErrMasterRetired`, `ErrTransferFinal`, `ErrTransferDropped` | 409 | `already_exists`, `master_retired`, `transfer_final`, `transfer_dropped` |
+| `ErrNoIndexAvailable`, `ErrTransferMismatch` | 409, logged as an alarm | `no_index_available`, `transfer_mismatch` |
+| `ErrChainNotActive` | 500, logged as an alarm | `chain_not_active` |
+| client cancelled / timed out | 499 / 504 | `request_cancelled` / `timeout` |
+| anything else | 500, logged as an alarm | `internal` |
+
+Only errors this service defines show their text. Anything else (a database or vault failure, a
+panic) returns a generic message and is logged in full, because its text can name hosts, tables
+or secrets. A test fails if a new domain error has no mapping.

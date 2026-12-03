@@ -37,3 +37,12 @@ var (
 	// before it can be confirmed.
 	ErrTransferDropped = errors.New("transfer was dropped and must be seen again")
 )
+
+// Sentinels lists every error above. The API layer keeps a mapping for each, and a test
+// fails if one is added here without being mapped there.
+func Sentinels() []error {
+	return []error{
+		ErrInvalid, ErrNotFound, ErrAlreadyExists, ErrMasterRetired, ErrNoIndexAvailable,
+		ErrUnknownWallet, ErrChainNotActive, ErrTransferMismatch, ErrTransferFinal, ErrTransferDropped,
+	}
+}
